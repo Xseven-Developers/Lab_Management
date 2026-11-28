@@ -1,0 +1,60 @@
+import os
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from app.core.config import settings
+from app.db.session import engine, Base, SessionLocal
+from app.db.seed import seed_database
+from app.api import auth, dashboard, patients, samples, results, accounting, stock, qc, msds, admin
+
+app = FastAPI(title=settings.APP_NAME, version="5.1.0")
+
+os.makedirs("uploads/logos", exist_ok=True)
+os.makedirs("uploads/patients", exist_ok=True)
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def on_startup():
+    Base.metadata.create_all(bind=engine)
+    from sqlalchemy import text
+    with engine.connect() as conn:
+        for stmt in (
+            "ALTER TABLE rates ADD COLUMN cc_share_pct NUMERIC(5,2)",
+            "ALTER TABLE rates ADD COLUMN discount_beared_by VARCHAR(40)",
+        ):
+            try:
+                conn.execute(text(stmt))
+                conn.commit()
+            except Exception:
+                pass
+    db = SessionLocal()
+    try:
+        seed_database(db)
+    finally:
+        db.close()
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "version": "5.1.0"}
+
+
+app.include_router(auth.router, prefix=settings.API_V1_PREFIX)
+app.include_router(dashboard.router, prefix=settings.API_V1_PREFIX)
+app.include_router(patients.router, prefix=settings.API_V1_PREFIX)
+app.include_router(samples.router, prefix=settings.API_V1_PREFIX)
+app.include_router(results.router, prefix=settings.API_V1_PREFIX)
+app.include_router(accounting.router, prefix=settings.API_V1_PREFIX)
+app.include_router(stock.router, prefix=settings.API_V1_PREFIX)
+app.include_router(qc.router, prefix=settings.API_V1_PREFIX)
+app.include_router(msds.router, prefix=settings.API_V1_PREFIX)
+app.include_router(admin.router, prefix=settings.API_V1_PREFIX)

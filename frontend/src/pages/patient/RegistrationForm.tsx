@@ -1,0 +1,604 @@
+import React, { useEffect, useState } from 'react';
+import { apiFetch, apiUpload } from '../../api/client';
+import { useAppStore } from '../../store/useAppStore';
+import { TestSearchAdd, TestOption } from '../../components/ui/TestSearchAdd';
+import { formatMoney } from '../../utils/lab';
+
+interface Props {
+  onSuccess: (res: any) => void;
+  onCancel?: () => void;
+}
+
+export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
+  const { showToast } = useAppStore();
+  const [tests, setTests] = useState<TestOption[]>([]);
+  const [packages, setPackages] = useState<any[]>([]);
+  const [doctors, setDoctors] = useState<any[]>([]);
+  const [panels, setPanels] = useState<any[]>([]);
+  const [fields, setFields] = useState<Record<string, string>>({});
+
+  // Patient fields
+  const [existingId, setExistingId] = useState<number | null>(null);
+  const [patSearch, setPatSearch] = useState('');
+  const [patMatches, setPatMatches] = useState<any[]>([]);
+  const [name, setName] = useState('');
+  const [fatherName, setFatherName] = useState('');
+  const [ageYears, setAgeYears] = useState('30');
+  const [gender, setGender] = useState('Male');
+  const [mobile, setMobile] = useState('');
+  const [cnic, setCnic] = useState('');
+  const [bloodGroup, setBloodGroup] = useState('');
+  const [address, setAddress] = useState('');
+  const [ghccNumber, setGhccNumber] = useState('');
+  const [photoUrl, setPhotoUrl] = useState('');
+  const [passportUrl, setPassportUrl] = useState('');
+  const [ticketUrl, setTicketUrl] = useState('');
+  const [fieldOrder, setFieldOrder] = useState<string[]>([]);
+
+  // Referral & Priority (grouped section per Scope §3.1 & §6.2)
+  const [patientType, setPatientType] = useState<'Self' | 'Panel' | 'Doctor Referral'>('Self');
+  const [doctorId, setDoctorId] = useState<string>('');
+  const [panelId, setPanelId] = useState<string>('');
+  const [priority, setPriority] = useState<'Routine' | 'Urgent'>('Routine');
+  const [collectionType, setCollectionType] = useState<'In Lab' | 'Home Collection'>('In Lab');
+  const [sampleCollectedNow, setSampleCollectedNow] = useState<boolean>(false);
+
+  // Tests & Payment
+  const [selectedTests, setSelectedTests] = useState<TestOption[]>([]);
+  const [appliedPackage, setAppliedPackage] = useState<any | null>(null);
+  const [discType, setDiscType] = useState<'percent' | 'amount'>('percent');
+  const [discValue, setDiscValue] = useState('0');
+  const [paidAmount, setPaidAmount] = useState('0');
+  const [payMethod, setPayMethod] = useState('Cash');
+  const [saving, setSaving] = useState(false);
+  const [nextMR, setNextMR] = useState('MR-Next');
+  const [nextLab, setNextLab] = useState('LAB-Next');
+
+  useEffect(() => {
+    Promise.all([
+      apiFetch<TestOption[]>('/msds/tests'),
+      apiFetch<any[]>('/doctors'),
+      apiFetch<any[]>('/panels'),
+      apiFetch<any[]>('/admin/registration-fields'),
+      apiFetch<any[]>('/packages').catch(() => []),
+      apiFetch<any[]>('/admin/numbering').catch(() => []),
+    ]).then(([t, d, p, f, pkgs, nums]) => {
+      setTests(t);
+      setDoctors(d);
+      setPanels(p);
+      setPackages(pkgs || []);
+      const fmap: Record<string, string> = {};
+      f.forEach((x) => (fmap[x.field_key] = x.visibility));
+      setFields(fmap);
+      setFieldOrder(f.map((x) => x.field_key));
+      const mrN = (nums || []).find((n: any) => n.kind === 'MR');
+      const labN = (nums || []).find((n: any) => n.kind === 'LAB');
+      if (mrN) setNextMR(`${mrN.prefix}${mrN.next_value}`);
+      if (labN) setNextLab(`${labN.prefix}${labN.next_value}`);
+    });
+  }, []);
+
+  const searchExisting = async (q: string) => {
+    setPatSearch(q);
+    if (q.trim().length < 2) {
+      setPatMatches([]);
+      return;
+    }
+    const res = await apiFetch<any[]>(`/patients/find?q=${encodeURIComponent(q.trim())}`);
+    setPatMatches(res);
+  };
+
+  const pickExisting = (p: any) => {
+    setExistingId(p.id);
+    setName(p.name);
+    setAgeYears(String(p.age_years || 30));
+    setGender(p.gender || 'Male');
+    setMobile(p.mobile || '');
+    setCnic(p.cnic || '');
+    setBloodGroup(p.blood_group || '');
+    setPatMatches([]);
+    setPatSearch(`${p.mr_number} — ${p.name}`);
+  };
+
+  const subtotal = selectedTests.reduce((s, t) => s + Number(t.base_rate), 0);
+  const pkgTestIds: number[] = appliedPackage?.test_ids || [];
+  const pkgActive = Boolean(
+    appliedPackage &&
+      pkgTestIds.length > 0 &&
+      pkgTestIds.every((id) => selectedTests.some((t) => t.id === id))
+  );
+  const packageDiscount = pkgActive
+    ? Math.max(0, Number(appliedPackage.base_total || 0) - Number(appliedPackage.price || 0))
+    : 0;
+  const eligibleSubtotal = pkgActive
+    ? selectedTests.filter((t) => !pkgTestIds.includes(t.id)).reduce((s, t) => s + Number(t.base_rate), 0)
+    : subtotal;
+
+  const calcTotalFor = (
+    testsList: TestOption[],
+    pkg: any | null,
+    dType: 'percent' | 'amount',
+    dVal: string
+  ) => {
+    const sub = testsList.reduce((s, t) => s + Number(t.base_rate), 0);
+    const pIds: number[] = pkg?.test_ids || [];
+    const isPkg = Boolean(pkg && pIds.length > 0 && pIds.every((id) => testsList.some((t) => t.id === id)));
+    const pDisc = isPkg ? Math.max(0, Number(pkg.base_total || 0) - Number(pkg.price || 0)) : 0;
+    const elig = isPkg
+      ? testsList.filter((t) => !pIds.includes(t.id)).reduce((s, t) => s + Number(t.base_rate), 0)
+      : sub;
+    const num = Number(dVal) || 0;
+    const eDisc = dType === 'percent' ? (elig * num) / 100 : Math.min(num, elig);
+    return Math.max(0, sub - pDisc - eDisc);
+  };
+
+  const dv = Number(discValue) || 0;
+  const extraDiscAmt =
+    discType === 'percent' ? (eligibleSubtotal * dv) / 100 : Math.min(dv, eligibleSubtotal);
+  const discAmt = packageDiscount + extraDiscAmt;
+  const total = Math.max(0, subtotal - discAmt);
+  const paid = Math.min(total, Number(paidAmount) || 0);
+  const balance = Math.max(0, total - paid);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !mobile.trim()) {
+      showToast('Patient name and mobile are required');
+      return;
+    }
+    if (selectedTests.length === 0) {
+      showToast('Please add at least one test');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await apiFetch('/registrations', {
+        method: 'POST',
+        body: JSON.stringify({
+          existing_patient_id: existingId,
+          name,
+          father_name: fatherName || null,
+          age_years: Number(ageYears) || 30,
+          gender,
+          mobile,
+          cnic: cnic || null,
+          blood_group: bloodGroup || null,
+          address: address || null,
+          ghcc_number: ghccNumber || null,
+          photo_url: photoUrl || null,
+          passport_image_url: passportUrl || null,
+          ticket_image_url: ticketUrl || null,
+          doctor_id: doctorId ? Number(doctorId) : null,
+          panel_id: patientType === 'Panel' && panelId ? Number(panelId) : null,
+          patient_type: patientType,
+          priority,
+          collection_type: collectionType,
+          sample_collected_now: sampleCollectedNow,
+          test_ids: selectedTests.map((t) => t.id),
+          discount_type: 'amount',
+          discount_value: discAmt,
+          paid_amount: paid,
+          payment_method: payMethod,
+        }),
+      });
+      onSuccess(res);
+    } catch (err: any) {
+      showToast(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const isVisible = (key: string) => fields[key] !== 'Hidden';
+
+  return (
+    <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Live Summary Strip */}
+      <div
+        className="between"
+        style={{
+          background: 'var(--accent-bg)',
+          border: '1px solid var(--border)',
+          borderRadius: 8,
+          padding: '10px 14px',
+        }}
+      >
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <strong>{name || 'New Patient'}</strong> · {selectedTests.length} test(s) ·{' '}
+          <span className={`tag ${priority === 'Urgent' ? 'red' : 'blue'}`}>{priority}</span>
+          <span className="tag" style={{ background: '#fff', border: '1px solid var(--border)' }}>Next MR: <strong>{nextMR}</strong></span>
+          <span className="tag" style={{ background: '#fff', border: '1px solid var(--border)' }}>Next Lab No: <strong>{nextLab}</strong></span>
+        </div>
+        <div className="row" style={{ gap: 16 }}>
+          <span>Subtotal: <strong>{formatMoney(subtotal)}</strong></span>
+          <span>Total: <strong>{formatMoney(total)}</strong></span>
+          <span>Paid: <strong>{formatMoney(paid)}</strong></span>
+          <span>Balance: <strong>{formatMoney(balance)}</strong></span>
+        </div>
+      </div>
+
+      {/* Section 1: Patient */}
+      <div className="panel" style={{ marginBottom: 0 }}>
+        <div className="between" style={{ marginBottom: 10 }}>
+          <h3 style={{ margin: 0 }}>1. Patient Details</h3>
+          <div style={{ position: 'relative', width: 280 }}>
+            <input
+              type="text"
+              value={patSearch}
+              onChange={(e) => searchExisting(e.target.value)}
+              placeholder="Find existing (MR / Name / Mobile)..."
+              style={{ width: '100%' }}
+            />
+            {patMatches.length > 0 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '100%',
+                  left: 0,
+                  right: 0,
+                  background: 'var(--surface)',
+                  border: '1px solid var(--border2)',
+                  borderRadius: 6,
+                  zIndex: 40,
+                }}
+              >
+                {patMatches.map((p) => (
+                  <div
+                    key={p.id}
+                    onClick={() => pickExisting(p)}
+                    style={{ padding: '7px 10px', cursor: 'pointer', borderBottom: '1px solid var(--border)' }}
+                  >
+                    <strong>{p.name}</strong> ({p.mr_number})
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="grid3">
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>Patient Name *</label>
+            <input type="text" value={name} onChange={(e) => setName(e.target.value)} required style={{ width: '100%' }} />
+          </div>
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>Mobile Number *</label>
+            <input type="text" value={mobile} onChange={(e) => setMobile(e.target.value)} required style={{ width: '100%' }} />
+          </div>
+          <div className="row">
+            <div style={{ flex: 1 }}>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Age (Years)</label>
+              <input type="number" value={ageYears} onChange={(e) => setAgeYears(e.target.value)} style={{ width: '100%' }} />
+            </div>
+            <div style={{ flex: 1 }}>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Gender *</label>
+              <select value={gender} onChange={(e) => setGender(e.target.value)} style={{ width: '100%' }}>
+                <option>Male</option>
+                <option>Female</option>
+                <option>Other</option>
+              </select>
+            </div>
+          </div>
+          {isVisible('father_name') && (
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Father / Husband Name</label>
+              <input type="text" value={fatherName} onChange={(e) => setFatherName(e.target.value)} style={{ width: '100%' }} />
+            </div>
+          )}
+          {isVisible('cnic') && (
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>CNIC</label>
+              <input type="text" value={cnic} onChange={(e) => setCnic(e.target.value)} style={{ width: '100%' }} />
+            </div>
+          )}
+          {isVisible('blood_group') && (
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Blood Group</label>
+              <select value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)} style={{ width: '100%' }}>
+                <option value="">Select</option>
+                <option>A Positive</option><option>A Negative</option>
+                <option>B Positive</option><option>B Negative</option>
+                <option>AB Positive</option><option>AB Negative</option>
+                <option>O Positive</option><option>O Negative</option>
+              </select>
+            </div>
+          )}
+          {isVisible('ghcc_number') && (
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>GHCC Number (GAMCA)</label>
+              <input type="text" value={ghccNumber} onChange={(e) => setGhccNumber(e.target.value)} placeholder="GAMCA GHCC #" style={{ width: '100%' }} />
+            </div>
+          )}
+          {isVisible('photo_url') && (
+            <div className="img-upload-card">
+              <div style={{ fontSize: 12, fontWeight: 600 }}>Patient Image (General)</div>
+              {photoUrl ? (
+                <img src={photoUrl} alt="Patient" style={{ height: 56, width: 56, borderRadius: 10, objectFit: 'cover', border: '1px solid var(--border)' }} />
+              ) : (
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>PNG / JPG photo</div>
+              )}
+              <label className="small primary" style={{ cursor: 'pointer', padding: '5px 12px', borderRadius: 8, background: 'var(--accent)', color: '#fff', fontSize: 12, fontWeight: 500 }}>
+                {photoUrl ? 'Replace Photo' : '+ Upload Photo'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const res = await apiUpload('/patients/upload-doc', f);
+                    setPhotoUrl(res.url);
+                    showToast('Patient image uploaded');
+                  }}
+                />
+              </label>
+            </div>
+          )}
+          {isVisible('passport_image_url') && (
+            <div className="img-upload-card">
+              <div style={{ fontSize: 12, fontWeight: 600 }}>Passport Image (GAMCA)</div>
+              {passportUrl ? (
+                <img src={passportUrl} alt="Passport" style={{ height: 56, width: 84, borderRadius: 8, objectFit: 'cover', border: '1px solid var(--border)' }} />
+              ) : (
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Passport scan</div>
+              )}
+              <label className="small primary" style={{ cursor: 'pointer', padding: '5px 12px', borderRadius: 8, background: 'var(--accent)', color: '#fff', fontSize: 12, fontWeight: 500 }}>
+                {passportUrl ? 'Replace Passport' : '+ Upload Passport'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const res = await apiUpload('/patients/upload-doc', f);
+                    setPassportUrl(res.url);
+                    showToast('Passport image uploaded');
+                  }}
+                />
+              </label>
+            </div>
+          )}
+          {isVisible('ticket_image_url') && (
+            <div className="img-upload-card">
+              <div style={{ fontSize: 12, fontWeight: 600 }}>Ticket Image (GAMCA)</div>
+              {ticketUrl ? (
+                <img src={ticketUrl} alt="Ticket" style={{ height: 56, width: 84, borderRadius: 8, objectFit: 'cover', border: '1px solid var(--border)' }} />
+              ) : (
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Flight ticket scan</div>
+              )}
+              <label className="small primary" style={{ cursor: 'pointer', padding: '5px 12px', borderRadius: 8, background: 'var(--accent)', color: '#fff', fontSize: 12, fontWeight: 500 }}>
+                {ticketUrl ? 'Replace Ticket' : '+ Upload Ticket'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const res = await apiUpload('/patients/upload-doc', f);
+                    setTicketUrl(res.url);
+                    showToast('Ticket image uploaded');
+                  }}
+                />
+              </label>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Section 2: Referral & Priority (grouped section) */}
+      <div className="panel" style={{ marginBottom: 0 }}>
+        <h3>2. Referral & Priority</h3>
+        <div className="grid4">
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Patient Type</label>
+            <div className="seg">
+              {(['Self', 'Panel', 'Doctor Referral'] as const).map((pt) => (
+                <button key={pt} type="button" className={patientType === pt ? 'active' : ''} onClick={() => setPatientType(pt)}>
+                  {pt}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Referring Doctor</label>
+            <select value={doctorId} onChange={(e) => setDoctorId(e.target.value)} style={{ width: '100%' }}>
+              <option value="">Walk-in / Self</option>
+              {doctors.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+          </div>
+          {patientType === 'Panel' && (
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Panel</label>
+              <select value={panelId} onChange={(e) => setPanelId(e.target.value)} style={{ width: '100%' }}>
+                <option value="">Select Panel</option>
+                {panels.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Priority</label>
+            <div className="seg">
+              {(['Routine', 'Urgent'] as const).map((pr) => (
+                <button key={pr} type="button" className={priority === pr ? 'active' : ''} onClick={() => setPriority(pr)}>
+                  {pr}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Collection</label>
+            <div className="seg">
+              {(['In Lab', 'Home Collection'] as const).map((ct) => (
+                <button key={ct} type="button" className={collectionType === ct ? 'active' : ''} onClick={() => setCollectionType(ct)}>
+                  {ct}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Sample Collection</label>
+            <div className="seg">
+              <button type="button" className={!sampleCollectedNow ? 'active' : ''} onClick={() => setSampleCollectedNow(false)}>
+                Collect Later
+              </button>
+              <button type="button" className={sampleCollectedNow ? 'active' : ''} onClick={() => setSampleCollectedNow(true)}>
+                Collect Now
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Section 3: Tests & Samples */}
+      <div className="panel" style={{ marginBottom: 0 }}>
+        <div className="between" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+          <h3 style={{ margin: 0 }}>3. Tests &amp; Samples</h3>
+          {packages.length > 0 && (
+            <div className="row" style={{ gap: 6 }}>
+              <select
+                value={pkgActive ? String(appliedPackage.id) : ''}
+                onChange={(e) => {
+                  const pkg = packages.find((p) => String(p.id) === e.target.value);
+                  if (!pkg) {
+                    setAppliedPackage(null);
+                    setPaidAmount(String(calcTotalFor(selectedTests, null, discType, discValue)));
+                    return;
+                  }
+                  const pkgTests = tests.filter((t) => (pkg.test_ids || []).includes(t.id) || (pkg.tests || []).includes(t.code));
+                  if (pkgTests.length === 0) return;
+                  const merged = [...selectedTests];
+                  pkgTests.forEach((pt) => {
+                    if (!merged.some((m) => m.id === pt.id)) merged.push(pt);
+                  });
+                  setAppliedPackage(pkg);
+                  setSelectedTests(merged);
+                  setPaidAmount(String(calcTotalFor(merged, pkg, discType, discValue)));
+                  const pkgDiscAmt = Math.max(0, Number(pkg.base_total || 0) - Number(pkg.price || 0));
+                  showToast(`Applied package '${pkg.name}' (Rs ${pkgDiscAmt} package discount)`);
+                }}
+                style={{ minWidth: 240 }}
+              >
+                <option value="">+ Apply Health Package (with Discount)...</option>
+                {packages.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.code}) — Rs {p.price} ({p.discount_pct ?? 0}% off)
+                  </option>
+                ))}
+              </select>
+              {pkgActive && (
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => {
+                    setAppliedPackage(null);
+                    setPaidAmount(String(calcTotalFor(selectedTests, null, discType, discValue)));
+                  }}
+                >
+                  Clear Package
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <TestSearchAdd
+          allTests={tests}
+          selectedTests={selectedTests}
+          onAdd={(t) => {
+            const next = [...selectedTests, t];
+            setSelectedTests(next);
+            setPaidAmount(String(calcTotalFor(next, appliedPackage, discType, discValue)));
+          }}
+          onRemove={(id) => {
+            const next = selectedTests.filter((t) => t.id !== id);
+            setSelectedTests(next);
+            const stillPkg = appliedPackage && (appliedPackage.test_ids || []).every((pid: number) => next.some((x) => x.id === pid));
+            if (!stillPkg) setAppliedPackage(null);
+            setPaidAmount(String(calcTotalFor(next, stillPkg ? appliedPackage : null, discType, discValue)));
+          }}
+        />
+      </div>
+
+      {/* Section 4: Review & Payment (Inline Discount % / Rs) */}
+      <div className="panel" style={{ marginBottom: 0 }}>
+        <h3>4. Review & Payment</h3>
+        <div className="grid3">
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+              {pkgActive ? 'Extra Discount (Non-Package Tests Only)' : 'Discount (Inline)'}
+            </label>
+            <div className="row">
+              <div className="seg">
+                <button
+                  type="button"
+                  className={discType === 'percent' ? 'active' : ''}
+                  onClick={() => {
+                    setDiscType('percent');
+                    setPaidAmount(String(calcTotalFor(selectedTests, appliedPackage, 'percent', discValue)));
+                  }}
+                >
+                  %
+                </button>
+                <button
+                  type="button"
+                  className={discType === 'amount' ? 'active' : ''}
+                  onClick={() => {
+                    setDiscType('amount');
+                    setPaidAmount(String(calcTotalFor(selectedTests, appliedPackage, 'amount', discValue)));
+                  }}
+                >
+                  Rs
+                </button>
+              </div>
+              <input
+                type="number"
+                disabled={pkgActive && eligibleSubtotal === 0}
+                value={pkgActive && eligibleSubtotal === 0 ? '0' : discValue}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setDiscValue(v);
+                  setPaidAmount(String(calcTotalFor(selectedTests, appliedPackage, discType, v)));
+                }}
+                style={{ flex: 1 }}
+              />
+            </div>
+            {pkgActive && (
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                Package discount: <strong>Rs {packageDiscount}</strong> · Eligible non-package tests: <strong>Rs {eligibleSubtotal}</strong>
+              </div>
+            )}
+          </div>
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>Paid Amount (Rs)</label>
+            <input type="number" value={paidAmount} onChange={(e) => setPaidAmount(e.target.value)} style={{ width: '100%' }} />
+          </div>
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>Payment Method</label>
+            <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} style={{ width: '100%' }}>
+              <option>Cash</option>
+              <option>Card</option>
+              <option>Wallet</option>
+              <option>Online</option>
+              <option>Credit</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        {onCancel && (
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+        <button type="submit" className="primary" disabled={saving}>
+          {saving ? 'Saving...' : 'Save Registration & Print Invoice'}
+        </button>
+      </div>
+    </form>
+  );
+};

@@ -1,0 +1,863 @@
+import React, { useEffect, useState } from 'react';
+import { apiFetch } from '../../api/client';
+import { useAppStore } from '../../store/useAppStore';
+import { exportToXlsx, formatDateTime, formatMoney, printSection } from '../../utils/lab';
+
+export const StockModule: React.FC = () => {
+  const { activeSub, showToast } = useAppStore();
+  const [items, setItems] = useState<any[]>([]);
+  const [alerts, setAlerts] = useState<any[]>([]);
+  const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
+  const [movements, setMovements] = useState<any[]>([]);
+  const [tests, setTests] = useState<any[]>([]);
+  const [search, setSearch] = useState('');
+
+  // Add stock form
+  const [name, setName] = useState('');
+  const [cat, setCat] = useState('Reagent');
+  const [unit, setUnit] = useState('kits');
+  const [lot, setLot] = useState('');
+  const [qty, setQty] = useState('10');
+  const [unitCost, setUnitCost] = useState('0');
+  const [exp, setExp] = useState('2027-06-30');
+
+  // Suppliers & PO state
+  const [supTab, setSupTab] = useState<'po' | 'suppliers'>('po');
+  const [supModalOpen, setSupModalOpen] = useState(false);
+  const [supName, setSupName] = useState('');
+  const [supContact, setSupContact] = useState('');
+  const [supPhone, setSupPhone] = useState('');
+  const [supEmail, setSupEmail] = useState('');
+  const [paySup, setPaySup] = useState<any>(null);
+  const [payAmt, setPayAmt] = useState('');
+
+  // New PO modal state
+  const [poModalOpen, setPoModalOpen] = useState(false);
+  const [viewPO, setViewPO] = useState<any>(null);
+  const [linkSearch, setLinkSearch] = useState('');
+  const [poSupId, setPoSupId] = useState('');
+  const [poExpDate, setPoExpDate] = useState('');
+  const [poNotes, setPoNotes] = useState('');
+  const [poItems, setPoItems] = useState<any[]>([
+    { item_name: '', category: 'Reagent', unit: 'kits', qty: 10, unit_cost: 500, lot_no: '', expiry_date: '2027-12-31' },
+  ]);
+
+  // Issue/Reject modal state
+  const [txTarget, setTxTarget] = useState<{ item: any; type: 'issue' | 'reject' } | null>(null);
+  const [txQty, setTxQty] = useState('1');
+  const [txReason, setTxReason] = useState('');
+
+  // Product-first test linking
+  const [linkItem, setLinkItem] = useState<any>(null);
+  const [linkTestIds, setLinkTestIds] = useState<number[]>([]);
+
+  const loadItems = (q = search) =>
+    apiFetch<any[]>(`/stock/items${q ? `?search=${encodeURIComponent(q)}` : ''}`).then(setItems);
+
+  const loadSuppliersAndPOs = async () => {
+    const [sups, pos] = await Promise.all([
+      apiFetch<any[]>('/stock/suppliers'),
+      apiFetch<any[]>('/stock/purchase-orders'),
+    ]);
+    setSuppliers(sups);
+    setPurchaseOrders(pos);
+    if (sups.length > 0 && !poSupId) setPoSupId(String(sups[0].id));
+  };
+
+  useEffect(() => {
+    if (activeSub === 'list' || activeSub === 'issue' || activeSub === 'test-wise') {
+      loadItems();
+      apiFetch<any[]>('/msds/tests').then(setTests);
+    }
+    if (activeSub === 'expiry') apiFetch<any[]>('/stock/expiry-alerts').then(setAlerts);
+    if (activeSub === 'suppliers') loadSuppliersAndPOs();
+    if (activeSub === 'issue') apiFetch<any[]>('/stock/movements').then(setMovements);
+  }, [activeSub]);
+
+  if (activeSub === 'add') {
+    return (
+      <div>
+        <h1>Add Stock</h1>
+        <div className="sub">Record new batch with separate entry date, unit cost, and expiry date</div>
+        <div className="panel" style={{ maxWidth: 680 }}>
+          <div className="grid2">
+            <div><label>Product Name *</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. CBC Diluent 20L" style={{ width: '100%' }} /></div>
+            <div><label>Category</label><input value={cat} onChange={(e) => setCat(e.target.value)} style={{ width: '100%' }} /></div>
+            <div><label>Lot / Batch No *</label><input value={lot} onChange={(e) => setLot(e.target.value)} placeholder="e.g. LOT-2026-A" style={{ width: '100%' }} /></div>
+            <div><label>Quantity *</label><input type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)} style={{ width: '100%' }} /></div>
+            <div><label>Unit</label><input value={unit} onChange={(e) => setUnit(e.target.value)} style={{ width: '100%' }} /></div>
+            <div><label>Unit Cost (Rs)</label><input type="number" min="0" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} style={{ width: '100%' }} /></div>
+            <div><label>Expiry Date *</label><input type="date" value={exp} onChange={(e) => setExp(e.target.value)} style={{ width: '100%' }} /></div>
+          </div>
+          <div style={{ marginTop: 14 }}>
+            <button
+              type="button"
+              className="primary"
+              onClick={async () => {
+                if (!name.trim() || !lot.trim() || Number(qty) <= 0) {
+                  showToast('Product Name, Lot No, and positive Quantity are required');
+                  return;
+                }
+                await apiFetch('/stock/items', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    name: name.trim(),
+                    category: cat,
+                    unit,
+                    lot_no: lot.trim(),
+                    qty: Number(qty),
+                    unit_cost: Number(unitCost) || 0,
+                    expiry_date: exp,
+                  }),
+                });
+                showToast('Stock batch added');
+                setName('');
+                setLot('');
+              }}
+            >
+              Save Stock Entry
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (activeSub === 'expiry') {
+    return (
+      <div>
+        <h1>Expiry &amp; Low-Stock Alerts</h1>
+        <div className="sub">Near-expiry batches and low-quantity items</div>
+        <div className="panel">
+          <table>
+            <thead><tr><th>Product</th><th>Lot</th><th>Center</th><th className="num-col">Available</th><th>Expiry Date</th><th>Alert</th></tr></thead>
+            <tbody>
+              {alerts.map((a) => (
+                <tr key={a.batch_id}>
+                  <td><strong>{a.name}</strong></td>
+                  <td>{a.lot_no}</td>
+                  <td>{a.location}</td>
+                  <td className="num-col">{a.qty_available}</td>
+                  <td>{a.expiry_date}</td>
+                  <td><span className={`tag ${a.alert_type === 'Expired' ? 'crit' : 'amber'}`}>{a.alert_type}</span></td>
+                </tr>
+              ))}
+              {alerts.length === 0 && (
+                <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--muted)', padding: 18 }}>No expiry or low-stock alerts.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  if (activeSub === 'suppliers') {
+    const poTotalPreview = poItems.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.unit_cost) || 0), 0);
+    return (
+      <div>
+        <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h1 style={{ margin: 0 }}>Suppliers &amp; Purchase Orders</h1>
+            <div className="sub" style={{ marginBottom: 0 }}>Create Purchase Orders, receive stock batches automatically, and manage supplier balances</div>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <div className="seg">
+              <button type="button" className={supTab === 'po' ? 'active' : ''} onClick={() => setSupTab('po')}>
+                Purchase Orders ({purchaseOrders.length})
+              </button>
+              <button type="button" className={supTab === 'suppliers' ? 'active' : ''} onClick={() => setSupTab('suppliers')}>
+                Suppliers ({suppliers.length})
+              </button>
+            </div>
+            <button type="button" onClick={() => setSupModalOpen(true)}>+ Add Supplier</button>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                if (suppliers.length === 0) {
+                  showToast('Please add a supplier first');
+                  setSupModalOpen(true);
+                  return;
+                }
+                if (!poSupId && suppliers[0]) setPoSupId(String(suppliers[0].id));
+                setPoModalOpen(true);
+              }}
+            >
+              + New Purchase Order
+            </button>
+          </div>
+        </div>
+
+        {supTab === 'po' ? (
+          <div className="panel">
+            <table>
+              <thead>
+                <tr>
+                  <th>PO Number</th>
+                  <th>Supplier</th>
+                  <th>Items</th>
+                  <th>Order Date</th>
+                  <th>Expected</th>
+                  <th className="num-col">Total</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {purchaseOrders.map((po) => (
+                  <tr key={po.id}>
+                    <td><strong>{po.po_number}</strong></td>
+                    <td>{po.supplier_name}</td>
+                    <td>
+                      {po.items.map((it: any) => `${it.item_name} (${it.qty} ${it.unit})`).join(', ')}
+                    </td>
+                    <td>{po.order_date}</td>
+                    <td>{po.expected_date || '—'}</td>
+                    <td className="num-col"><strong>{formatMoney(po.total_amount)}</strong></td>
+                    <td>
+                      <span className={`tag ${po.status === 'Received' ? 'green' : po.status === 'Cancelled' ? 'red' : 'amber'}`}>
+                        {po.status}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="row" style={{ gap: 6 }}>
+                        {po.status === 'Ordered' && (
+                          <>
+                            <button
+                              type="button"
+                              className="small primary"
+                              onClick={async () => {
+                                await apiFetch(`/stock/purchase-orders/${po.id}/receive`, { method: 'POST' });
+                                showToast(`${po.po_number} received into stock`);
+                                loadSuppliersAndPOs();
+                              }}
+                            >
+                              Receive Stock
+                            </button>
+                            <button
+                              type="button"
+                              className="small danger"
+                              onClick={async () => {
+                                await apiFetch(`/stock/purchase-orders/${po.id}/cancel`, { method: 'POST' });
+                                showToast(`${po.po_number} cancelled`);
+                                loadSuppliersAndPOs();
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        )}
+                        <button type="button" className="small" onClick={() => setViewPO(po)}>
+                          View &amp; Print
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {purchaseOrders.length === 0 && (
+                  <tr>
+                    <td colSpan={8} style={{ textAlign: 'center', color: 'var(--muted)', padding: 20 }}>
+                      No purchase orders yet. Click <strong>+ New Purchase Order</strong> to create one.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="panel">
+            <table>
+              <thead>
+                <tr>
+                  <th>Supplier</th>
+                  <th>Contact Person</th>
+                  <th>Phone</th>
+                  <th>Email</th>
+                  <th className="num-col">Payable Balance</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {suppliers.map((s) => (
+                  <tr key={s.id}>
+                    <td><strong>{s.name}</strong></td>
+                    <td>{s.contact || '—'}</td>
+                    <td>{s.phone || '—'}</td>
+                    <td>{s.email || '—'}</td>
+                    <td className="num-col"><strong>{formatMoney(s.balance)}</strong></td>
+                    <td>
+                      <button
+                        type="button"
+                        className="small primary"
+                        disabled={Number(s.balance) <= 0}
+                        onClick={() => {
+                          setPaySup(s);
+                          setPayAmt(String(s.balance));
+                        }}
+                      >
+                        Pay Balance
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {suppliers.length === 0 && (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', color: 'var(--muted)', padding: 20 }}>
+                      No suppliers yet. Click <strong>+ Add Supplier</strong> to create one.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Add Supplier Modal */}
+        {supModalOpen && (
+          <div className="modal-backdrop" onClick={() => setSupModalOpen(false)}>
+            <div className="modal-card" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h3 style={{ margin: 0 }}>Add Supplier</h3>
+                <button type="button" className="small" onClick={() => setSupModalOpen(false)}>×</button>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div><label>Supplier Name *</label><input value={supName} onChange={(e) => setSupName(e.target.value)} style={{ width: '100%' }} autoFocus /></div>
+                <div><label>Contact Person</label><input value={supContact} onChange={(e) => setSupContact(e.target.value)} style={{ width: '100%' }} /></div>
+                <div><label>Phone</label><input value={supPhone} onChange={(e) => setSupPhone(e.target.value)} style={{ width: '100%' }} /></div>
+                <div><label>Email</label><input value={supEmail} onChange={(e) => setSupEmail(e.target.value)} style={{ width: '100%' }} /></div>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setSupModalOpen(false)}>Cancel</button>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={async () => {
+                    if (!supName.trim()) {
+                      showToast('Supplier name is required');
+                      return;
+                    }
+                    await apiFetch('/stock/suppliers', {
+                      method: 'POST',
+                      body: JSON.stringify({ name: supName, contact: supContact, phone: supPhone, email: supEmail }),
+                    });
+                    showToast(`Supplier '${supName}' added`);
+                    setSupName(''); setSupContact(''); setSupPhone(''); setSupEmail('');
+                    setSupModalOpen(false);
+                    loadSuppliersAndPOs();
+                  }}
+                >
+                  Save Supplier
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Pay Supplier Modal */}
+        {paySup && (
+          <div className="modal-backdrop" onClick={() => setPaySup(null)}>
+            <div className="modal-card" style={{ maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
+              <h3 style={{ margin: '0 0 8px' }}>Pay Supplier — {paySup.name}</h3>
+              <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>Current Payable Balance: {formatMoney(paySup.balance)}</div>
+              <div>
+                <label>Payment Amount (Rs)</label>
+                <input type="number" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} style={{ width: '100%' }} autoFocus />
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setPaySup(null)}>Cancel</button>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={async () => {
+                    const amt = Number(payAmt) || 0;
+                    if (amt <= 0) {
+                      showToast('Enter a positive payment amount');
+                      return;
+                    }
+                    await apiFetch(`/stock/suppliers/${paySup.id}/pay`, {
+                      method: 'POST',
+                      body: JSON.stringify({ amount: amt }),
+                    });
+                    showToast(`Paid Rs ${amt} to ${paySup.name}`);
+                    setPaySup(null);
+                    loadSuppliersAndPOs();
+                  }}
+                >
+                  Record Payment
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* New Purchase Order Modal */}
+        {poModalOpen && (
+          <div className="modal-backdrop" onClick={() => setPoModalOpen(false)}>
+            <div className="modal-card" style={{ maxWidth: 820 }} onClick={(e) => e.stopPropagation()}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h3 style={{ margin: 0 }}>New Purchase Order</h3>
+                <button type="button" className="small" onClick={() => setPoModalOpen(false)}>×</button>
+              </div>
+              <div className="grid3" style={{ gap: 10, marginBottom: 12 }}>
+                <div>
+                  <label>Supplier *</label>
+                  <select value={poSupId} onChange={(e) => setPoSupId(e.target.value)} style={{ width: '100%' }}>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label>Expected Delivery Date</label>
+                  <input type="date" value={poExpDate} onChange={(e) => setPoExpDate(e.target.value)} style={{ width: '100%' }} />
+                </div>
+                <div>
+                  <label>Notes</label>
+                  <input value={poNotes} onChange={(e) => setPoNotes(e.target.value)} placeholder="Optional PO notes" style={{ width: '100%' }} />
+                </div>
+              </div>
+
+              <div className="between" style={{ marginBottom: 8 }}>
+                <strong>Order Items</strong>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() =>
+                    setPoItems([...poItems, { item_name: '', category: 'Reagent', unit: 'kits', qty: 10, unit_cost: 500, lot_no: '', expiry_date: '2027-12-31' }])
+                  }
+                >
+                  + Add Item Row
+                </button>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Product Name *</th>
+                    <th>Category</th>
+                    <th>Unit</th>
+                    <th>Qty</th>
+                    <th>Unit Cost</th>
+                    <th>Lot No</th>
+                    <th>Expiry</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {poItems.map((it, idx) => (
+                    <tr key={idx}>
+                      <td>
+                        <input
+                          value={it.item_name}
+                          onChange={(e) => setPoItems(poItems.map((x, i) => (i === idx ? { ...x, item_name: e.target.value } : x)))}
+                          placeholder="e.g. CBC Lyse"
+                          style={{ width: '100%' }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={it.category}
+                          onChange={(e) => setPoItems(poItems.map((x, i) => (i === idx ? { ...x, category: e.target.value } : x)))}
+                          style={{ width: 85 }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={it.unit}
+                          onChange={(e) => setPoItems(poItems.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x)))}
+                          style={{ width: 65 }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          value={it.qty}
+                          onChange={(e) => setPoItems(poItems.map((x, i) => (i === idx ? { ...x, qty: Number(e.target.value) } : x)))}
+                          style={{ width: 65 }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          value={it.unit_cost}
+                          onChange={(e) => setPoItems(poItems.map((x, i) => (i === idx ? { ...x, unit_cost: Number(e.target.value) } : x)))}
+                          style={{ width: 80 }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={it.lot_no}
+                          onChange={(e) => setPoItems(poItems.map((x, i) => (i === idx ? { ...x, lot_no: e.target.value } : x)))}
+                          placeholder="Auto"
+                          style={{ width: 85 }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="date"
+                          value={it.expiry_date}
+                          onChange={(e) => setPoItems(poItems.map((x, i) => (i === idx ? { ...x, expiry_date: e.target.value } : x)))}
+                          style={{ width: 130 }}
+                        />
+                      </td>
+                      <td>
+                        {poItems.length > 1 && (
+                          <button type="button" className="small danger" onClick={() => setPoItems(poItems.filter((_, i) => i !== idx))}>×</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="between" style={{ marginTop: 14 }}>
+                <div style={{ fontSize: 14 }}>Estimated Total: <strong>{formatMoney(poTotalPreview)}</strong></div>
+                <div className="row" style={{ gap: 8 }}>
+                  <button type="button" onClick={() => setPoModalOpen(false)}>Cancel</button>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={async () => {
+                      const validItems = poItems.filter((it) => it.item_name.trim() && Number(it.qty) > 0);
+                      if (!poSupId || validItems.length === 0) {
+                        showToast('Select a supplier and enter at least one valid product & quantity');
+                        return;
+                      }
+                      const res = await apiFetch<any>('/stock/purchase-orders', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          supplier_id: Number(poSupId),
+                          expected_date: poExpDate || null,
+                          notes: poNotes || null,
+                          items: validItems,
+                        }),
+                      });
+                      showToast(`Purchase Order ${res.po_number} created`);
+                      setPoModalOpen(false);
+                      setPoItems([{ item_name: '', category: 'Reagent', unit: 'kits', qty: 10, unit_cost: 500, lot_no: '', expiry_date: '2027-12-31' }]);
+                      loadSuppliersAndPOs();
+                    }}
+                  >
+                    Create Purchase Order
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* View & Print Purchase Order Modal */}
+        {viewPO && (
+          <div className="modal-backdrop" onClick={() => setViewPO(null)}>
+            <div className="modal-card" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h3 style={{ margin: 0 }}>Purchase Order — {viewPO.po_number}</h3>
+                <button type="button" className="small" onClick={() => setViewPO(null)}>×</button>
+              </div>
+              <div id="po-print-sheet" style={{ background: '#fff', color: '#111827', padding: 18, borderRadius: 8, border: '1px solid #cbd5e1' }}>
+                <div className="between" style={{ borderBottom: '2px solid #1d4ed8', paddingBottom: 10, marginBottom: 12 }}>
+                  <div>
+                    <strong style={{ fontSize: 17, color: '#1d4ed8' }}>PURCHASE ORDER</strong>
+                    <div style={{ fontSize: 12, color: '#475569' }}>Lab Software Diagnostics</div>
+                  </div>
+                  <div style={{ textAlign: 'right', fontSize: 12 }}>
+                    <div><strong>{viewPO.po_number}</strong></div>
+                    <div>Date: {viewPO.order_date}</div>
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12.5, marginBottom: 12 }}>
+                  <div><strong>Supplier:</strong> {viewPO.supplier_name}</div>
+                  <div><strong>Status:</strong> {viewPO.status}</div>
+                  <div><strong>Expected Delivery:</strong> {viewPO.expected_date || '—'}</div>
+                  <div><strong>Notes:</strong> {viewPO.notes || '—'}</div>
+                </div>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                  <thead>
+                    <tr style={{ background: '#f1f5f9', textAlign: 'left' }}>
+                      <th style={{ padding: 6 }}>Product</th>
+                      <th style={{ padding: 6 }}>Category</th>
+                      <th style={{ padding: 6 }}>Qty</th>
+                      <th style={{ padding: 6 }}>Unit Cost</th>
+                      <th style={{ padding: 6 }}>Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {viewPO.items.map((it: any) => (
+                      <tr key={it.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                        <td style={{ padding: 6 }}>{it.item_name}</td>
+                        <td style={{ padding: 6 }}>{it.category}</td>
+                        <td style={{ padding: 6 }}>{it.qty} {it.unit}</td>
+                        <td style={{ padding: 6 }}>{formatMoney(it.unit_cost)}</td>
+                        <td style={{ padding: 6 }}><strong>{formatMoney(it.qty * it.unit_cost)}</strong></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div style={{ textAlign: 'right', marginTop: 12, fontSize: 14 }}>
+                  Total Amount: <strong>{formatMoney(viewPO.total_amount)}</strong>
+                </div>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setViewPO(null)}>Close</button>
+                <button type="button" className="primary" onClick={() => printSection('po-print-sheet')}>
+                  Print Purchase Order
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (activeSub === 'test-wise') {
+    const filteredLinkItems = items.filter((it) =>
+      !linkSearch.trim() ||
+      it.name.toLowerCase().includes(linkSearch.toLowerCase()) ||
+      it.category.toLowerCase().includes(linkSearch.toLowerCase())
+    );
+    return (
+      <div>
+        <h1>Test-wise Stock Link (Product-First)</h1>
+        <div className="sub">Search and select a stock product first, then link or remove tests</div>
+        <div className="grid2">
+          <div className="panel">
+            <h3>1. Select Stock Product</h3>
+            <input
+              value={linkSearch}
+              onChange={(e) => setLinkSearch(e.target.value)}
+              placeholder="Search products..."
+              style={{ width: '100%', marginBottom: 10 }}
+            />
+            {filteredLinkItems.map((it) => (
+              <div
+                key={it.batch_id}
+                onClick={() => {
+                  setLinkItem(it);
+                  setLinkTestIds((it.linked_tests || []).map((lt: any) => lt.test_id));
+                }}
+                style={{
+                  padding: '8px 10px',
+                  borderBottom: '1px solid var(--border)',
+                  cursor: 'pointer',
+                  background: linkItem?.item_id === it.item_id ? 'var(--accent-bg)' : undefined,
+                }}
+              >
+                <strong>{it.name}</strong> ({it.category}) · <span className="tag blue">{(it.linked_tests || []).length} test(s)</span>
+              </div>
+            ))}
+          </div>
+          <div className="panel">
+            <div className="between" style={{ marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }}>2. Link Tests {linkItem ? `to ${linkItem.name}` : ''}</h3>
+              {linkItem && linkTestIds.length > 0 && (
+                <button
+                  type="button"
+                  className="small danger"
+                  onClick={() => setLinkTestIds([])}
+                >
+                  Remove All ({linkTestIds.length})
+                </button>
+              )}
+            </div>
+            {linkItem ? (
+              <>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+                  {tests.map((t) => {
+                    const checked = linkTestIds.includes(t.id);
+                    return (
+                      <div key={t.id} className="between" style={{ padding: '6px 8px', border: '1px solid var(--border)', borderRadius: 6 }}>
+                        <span><strong>{t.code}</strong> — {t.name}</span>
+                        <button
+                          type="button"
+                          className={`small ${checked ? 'danger' : 'primary'}`}
+                          onClick={() =>
+                            setLinkTestIds(checked ? linkTestIds.filter((x) => x !== t.id) : [...linkTestIds, t.id])
+                          }
+                        >
+                          {checked ? 'Remove' : 'Add'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={async () => {
+                    await apiFetch(`/stock/items/${linkItem.item_id}/test-links`, {
+                      method: 'PUT',
+                      body: JSON.stringify({ links: linkTestIds.map((id) => ({ test_id: id, qty_per_test: 1 })) }),
+                    });
+                    showToast('Test-wise stock links applied');
+                    loadItems();
+                  }}
+                >
+                  Apply
+                </button>
+              </>
+            ) : (
+              <div style={{ color: 'var(--muted)' }}>Select a product on the left.</div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Stock List & Issue
+  return (
+    <div>
+      <div className="between" style={{ marginBottom: 12 }}>
+        <div>
+          <h1 style={{ margin: 0 }}>{activeSub === 'issue' ? 'Issue Stock & Movements' : 'Stock List'}</h1>
+          <div className="sub" style={{ marginBottom: 0 }}>Batch-wise stock with center scope and over-issue protection</div>
+        </div>
+        <button type="button" onClick={() => exportToXlsx(items, 'stock-list.xlsx', 'Stock')}>
+          Export Excel (.xlsx)
+        </button>
+      </div>
+      <div className="panel">
+        <div className="row" style={{ marginBottom: 12 }}>
+          <input
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              loadItems(e.target.value);
+            }}
+            placeholder="Product search (name, lot, category)..."
+            style={{ flex: 1 }}
+          />
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Product</th>
+              <th>Lot No</th>
+              <th>Center</th>
+              <th>Entry Date</th>
+              <th>Expiry Date</th>
+              <th className="num-col">Available</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((it) => (
+              <tr key={it.batch_id}>
+                <td><strong>{it.name}</strong> <span style={{ color: 'var(--muted)' }}>({it.category})</span></td>
+                <td>{it.lot_no}</td>
+                <td>{it.location_name}</td>
+                <td>{it.entry_date}</td>
+                <td>{it.expiry_date}</td>
+                <td className="num-col"><strong>{it.qty_available} {it.unit}</strong></td>
+                <td>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="small primary"
+                      onClick={() => {
+                        setTxTarget({ item: it, type: 'issue' });
+                        setTxQty('1');
+                        setTxReason('');
+                      }}
+                    >
+                      Issue
+                    </button>
+                    <button
+                      type="button"
+                      className="small danger"
+                      onClick={() => {
+                        setTxTarget({ item: it, type: 'reject' });
+                        setTxQty('1');
+                        setTxReason('Damaged / Failed QC');
+                      }}
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {items.length === 0 && (
+              <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--muted)', padding: 18 }}>No stock items found.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {activeSub === 'issue' && movements.length > 0 && (
+        <div className="panel">
+          <h2>Recent Stock Movements</h2>
+          <table>
+            <thead><tr><th>Time</th><th>Type</th><th>Product</th><th>Lot</th><th className="num-col">Qty</th><th>Reason</th></tr></thead>
+            <tbody>
+              {movements.map((m) => (
+                <tr key={m.id}>
+                  <td>{formatDateTime(m.at)}</td>
+                  <td><span className="tag blue">{m.tx_type}</span></td>
+                  <td>{m.item_name}</td>
+                  <td>{m.lot_no}</td>
+                  <td className="num-col">{m.qty}</td>
+                  <td>{m.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Issue / Reject Stock Modal */}
+      {txTarget && (
+        <div className="modal-backdrop" onClick={() => setTxTarget(null)}>
+          <div className="modal-card" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 6px' }}>
+              {txTarget.type === 'issue' ? 'Issue Stock' : 'Reject Stock'} — {txTarget.item.name}
+            </h3>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 12 }}>
+              Lot: {txTarget.item.lot_no} · Available: {txTarget.item.qty_available} {txTarget.item.unit}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div>
+                <label>Quantity *</label>
+                <input type="number" min="1" max={txTarget.item.qty_available} value={txQty} onChange={(e) => setTxQty(e.target.value)} style={{ width: '100%' }} autoFocus />
+              </div>
+              <div>
+                <label>Reason</label>
+                <input value={txReason} onChange={(e) => setTxReason(e.target.value)} placeholder="Optional note" style={{ width: '100%' }} />
+              </div>
+            </div>
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button type="button" onClick={() => setTxTarget(null)}>Cancel</button>
+              <button
+                type="button"
+                className={txTarget.type === 'reject' ? 'danger' : 'primary'}
+                onClick={async () => {
+                  try {
+                    await apiFetch('/stock/issue', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        batch_id: txTarget.item.batch_id,
+                        qty: Number(txQty),
+                        tx_type: txTarget.type,
+                        reason: txReason || undefined,
+                      }),
+                    });
+                    showToast(txTarget.type === 'issue' ? 'Stock issued' : 'Stock rejected');
+                    setTxTarget(null);
+                    loadItems();
+                    if (activeSub === 'issue') apiFetch<any[]>('/stock/movements').then(setMovements);
+                  } catch (e: any) {
+                    showToast(e.message);
+                  }
+                }}
+              >
+                Confirm {txTarget.type === 'issue' ? 'Issue' : 'Reject'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

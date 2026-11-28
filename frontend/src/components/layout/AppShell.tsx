@@ -1,0 +1,439 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Search, Bell, Sun, Moon, LayoutGrid, PanelLeft, LogOut,
+  ChevronDown, ChevronRight, Menu
+} from 'lucide-react';
+import { useAppStore, getEffectivePermissions } from '../../store/useAppStore';
+import { apiFetch } from '../../api/client';
+
+interface Props {
+  children: React.ReactNode;
+}
+
+export const AppShell: React.FC<Props> = ({ children }) => {
+  const {
+    user, viewMode, setViewMode, theme, toggleTheme,
+    activeMenu, activeSub, navigate, previewRole, setPreviewRole,
+    setSelectedRegistrationId, logout, toast
+  } = useAppStore();
+  const [globalQ, setGlobalQ] = useState('');
+  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [expandedSide, setExpandedSide] = useState<string>(activeMenu);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth > 960);
+  const [isMobile, setIsMobile] = useState<boolean>(() => window.innerWidth <= 960);
+
+  useEffect(() => {
+    const onResize = () => {
+      const mob = window.innerWidth <= 960;
+      setIsMobile(mob);
+      if (mob) setSidebarOpen(false);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        document.getElementById('global-search-input')?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    setExpandedSide(activeMenu);
+  }, [activeMenu]);
+
+  const handleGlobalSearch = async (val: string) => {
+    setGlobalQ(val);
+    if (val.trim().length < 2) {
+      setSearchResults([]);
+      return;
+    }
+    try {
+      const res = await apiFetch<any[]>(`/patients/find?q=${encodeURIComponent(val.trim())}`);
+      setSearchResults(res);
+    } catch {
+      setSearchResults([]);
+    }
+  };
+
+  if (!user) return null;
+
+  const effectivePerms = getEffectivePermissions(user, previewRole);
+  const visibleMenus = user.menu_catalog.filter(
+    (m) => (effectivePerms[m.menu] || []).length > 0
+  );
+
+  const activeMenuObj = user.menu_catalog.find((m) => m.menu === activeMenu);
+  const activeSubObj = activeMenuObj?.submenus.find((s) => s.key === activeSub);
+
+  return (
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+      {/* Top Header — always white/surface, NO Location selector per Scope §3.3 */}
+      <header
+        className="app-header"
+        style={{
+          background: 'var(--surface)',
+          borderBottom: '1px solid var(--border)',
+          padding: '8px 16px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 10,
+          position: 'sticky',
+          top: 0,
+          zIndex: 55,
+          minHeight: 54,
+        }}
+      >
+        <div className="row" style={{ gap: 10 }}>
+          {(viewMode === 'sidebar' || isMobile) && (
+            <button
+              type="button"
+              className="small"
+              onClick={() => setSidebarOpen((prev) => !prev)}
+              aria-label="Toggle navigation menu"
+              aria-expanded={sidebarOpen}
+              title={sidebarOpen ? 'Hide menu' : 'Show menu'}
+            >
+              <Menu size={16} />
+            </button>
+          )}
+          <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--accent)', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
+            Lab Software
+          </div>
+          <span className="tag blue hide-sm">{user.location_name}</span>
+        </div>
+
+        {/* Global Search */}
+        <div className="header-search" style={{ position: 'relative', flex: '1 1 240px', maxWidth: 440 }}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <Search size={15} style={{ position: 'absolute', left: 10, color: 'var(--muted)' }} />
+            <input
+              id="global-search-input"
+              type="text"
+              value={globalQ}
+              onChange={(e) => handleGlobalSearch(e.target.value)}
+              onKeyDown={async (e) => {
+                if (e.key === 'Enter' && globalQ.trim().length >= 2) {
+                  try {
+                    const wl = await apiFetch<any[]>(`/worklist?status=All&search=${encodeURIComponent(globalQ.trim())}`);
+                    if (wl.length > 0) {
+                      setSelectedRegistrationId(wl[0].registration_id);
+                      setSearchResults([]);
+                      setGlobalQ('');
+                      navigate('results', 'entry');
+                    }
+                  } catch {}
+                }
+              }}
+              onBlur={() => setTimeout(() => setSearchResults([]), 200)}
+              placeholder="Search patients, MR/Lab No, barcodes... (Ctrl+K)"
+              style={{ width: '100%', paddingLeft: 32 }}
+            />
+          </div>
+          {searchResults.length > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '100%',
+                left: 0,
+                right: 0,
+                background: 'var(--surface)',
+                border: '1px solid var(--border2)',
+                borderRadius: 6,
+                marginTop: 4,
+                zIndex: 80,
+                boxShadow: '0 10px 24px rgba(0,0,0,0.14)',
+              }}
+            >
+              {searchResults.map((p) => (
+                <div
+                  key={p.id}
+                  onMouseDown={() => {
+                    setSearchResults([]);
+                    setGlobalQ('');
+                    navigate('patient', 'list');
+                  }}
+                  style={{
+                    padding: '8px 12px',
+                    borderBottom: '1px solid var(--border)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <strong>{p.name}</strong> · {p.mr_number} · {p.mobile}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Right Controls */}
+        <div className="row" style={{ gap: 8 }}>
+          {(user.role_code === 'super' || user.role_code === 'tadmin') && (
+            <select
+              value={previewRole || ''}
+              onChange={(e) => setPreviewRole(e.target.value || null)}
+              title="Preview as Role"
+              style={{ minHeight: 32, fontSize: 12 }}
+            >
+              <option value="">Preview: {user.role_name}</option>
+              <option value="reception">Preview: Receptionist</option>
+              <option value="tech">Preview: Technician</option>
+              <option value="patho">Preview: Pathologist</option>
+              <option value="cashier">Preview: Cashier</option>
+            </select>
+          )}
+          <div className="seg" title="Switch layout view">
+            <button
+              type="button"
+              className={viewMode === 'navbar' ? 'active' : ''}
+              onClick={() => setViewMode('navbar')}
+              title="Navbar View"
+            >
+              <LayoutGrid size={14} /> Navbar
+            </button>
+            <button
+              type="button"
+              className={viewMode === 'sidebar' ? 'active' : ''}
+              onClick={() => setViewMode('sidebar')}
+              title="Sidebar View"
+            >
+              <PanelLeft size={14} /> Sidebar
+            </button>
+          </div>
+          <button type="button" className="small" onClick={toggleTheme} title="Toggle Theme">
+            {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
+          </button>
+          <button
+            type="button"
+            className="small"
+            onClick={() => navigate('results', 'critical')}
+            title="Critical Alerts"
+          >
+            <Bell size={15} />
+          </button>
+          <div style={{ textAlign: 'right', lineHeight: 1.2, paddingLeft: 4 }}>
+            <div style={{ fontWeight: 600, fontSize: 12.5 }}>{user.full_name}</div>
+            <div style={{ fontSize: 11, color: 'var(--muted)' }}>{user.role_name}</div>
+          </div>
+          <button type="button" className="small danger" onClick={logout} title="Logout">
+            <LogOut size={14} />
+          </button>
+        </div>
+      </header>
+
+      {/* View 1: Navbar View (Desktop/Tablet) */}
+      {viewMode === 'navbar' && !isMobile && (
+        <nav className="menubar">
+          {visibleMenus.map((m) => {
+            const allowedSubs = m.submenus.filter((s) =>
+              (effectivePerms[m.menu] || []).includes(s.key)
+            );
+            const isActive = activeMenu === m.menu;
+            return (
+              <div key={m.menu} className="menubar-item">
+                <button
+                  type="button"
+                  className={`menubar-btn ${isActive ? 'active' : ''}`}
+                  onClick={() => navigate(m.menu, allowedSubs[0]?.key)}
+                >
+                  {m.label}
+                  {allowedSubs.length > 1 && <ChevronDown size={13} />}
+                </button>
+                {allowedSubs.length > 0 && (
+                  <div className="menubar-drop">
+                    {allowedSubs.map((s) => (
+                      <button
+                        key={s.key}
+                        type="button"
+                        onClick={() => navigate(m.menu, s.key)}
+                        style={{
+                          fontWeight: activeMenu === m.menu && activeSub === s.key ? 600 : 400,
+                          color:
+                            activeMenu === m.menu && activeSub === s.key
+                              ? 'var(--accent)'
+                              : 'var(--text)',
+                        }}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </nav>
+      )}
+
+      {/* Body */}
+      <div style={{ display: 'flex', flex: 1, minWidth: 0, position: 'relative' }}>
+        {/* Mobile Drawer Backdrop */}
+        {isMobile && sidebarOpen && (
+          <div
+            onClick={() => setSidebarOpen(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.45)',
+              zIndex: 65,
+            }}
+          />
+        )}
+
+        {/* Sidebar (Desktop toggleable or Mobile/Tablet drawer) */}
+        {(viewMode === 'sidebar' || isMobile) && sidebarOpen && (
+          <aside
+            className={isMobile ? 'mobile-sidebar-drawer' : ''}
+            style={
+              isMobile
+                ? {
+                    position: 'fixed',
+                    top: 0,
+                    left: 0,
+                    bottom: 0,
+                    width: 260,
+                    background: 'var(--surface)',
+                    borderRight: '1px solid var(--border)',
+                    padding: '14px 10px',
+                    zIndex: 70,
+                    overflowY: 'auto',
+                    boxShadow: '6px 0 24px rgba(0,0,0,0.18)',
+                  }
+                : {
+                    width: 236,
+                    background: 'var(--surface)',
+                    borderRight: '1px solid var(--border)',
+                    padding: '12px 8px',
+                    flexShrink: 0,
+                    overflowY: 'auto',
+                  }
+            }
+          >
+            {isMobile && (
+              <div className="between" style={{ padding: '0 6px 10px', borderBottom: '1px solid var(--border)', marginBottom: 10 }}>
+                <strong style={{ color: 'var(--accent)' }}>Menu</strong>
+                <button type="button" className="small" onClick={() => setSidebarOpen(false)}>×</button>
+              </div>
+            )}
+            {visibleMenus.map((m) => {
+              const allowedSubs = m.submenus.filter((s) =>
+                (effectivePerms[m.menu] || []).includes(s.key)
+              );
+              const isOpen = expandedSide === m.menu;
+              const isActive = activeMenu === m.menu;
+              return (
+                <div key={m.menu} style={{ marginBottom: 4 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpandedSide(isOpen ? '' : m.menu);
+                      if (allowedSubs.length === 1) {
+                        navigate(m.menu, allowedSubs[0].key);
+                        if (isMobile) setSidebarOpen(false);
+                      }
+                    }}
+                    style={{
+                      width: '100%',
+                      justifyContent: 'space-between',
+                      border: 'none',
+                      background: isActive ? 'var(--accent)' : 'transparent',
+                      color: isActive ? '#fff' : 'var(--text)',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <span>{m.label}</span>
+                    {allowedSubs.length > 1 &&
+                      (isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}
+                  </button>
+                  {isOpen && allowedSubs.length > 1 && (
+                    <div style={{ paddingLeft: 12, marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      {allowedSubs.map((s) => (
+                        <button
+                          key={s.key}
+                          type="button"
+                          onClick={() => {
+                            navigate(m.menu, s.key);
+                            if (isMobile) setSidebarOpen(false);
+                          }}
+                          style={{
+                            width: '100%',
+                            justifyContent: 'flex-start',
+                            border: 'none',
+                            minHeight: 32,
+                            background:
+                              activeMenu === m.menu && activeSub === s.key
+                                ? 'var(--accent-bg)'
+                                : 'transparent',
+                            color:
+                              activeMenu === m.menu && activeSub === s.key
+                                ? 'var(--accent)'
+                                : 'var(--muted)',
+                            fontWeight:
+                              activeMenu === m.menu && activeSub === s.key ? 600 : 400,
+                          }}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </aside>
+        )}
+
+        <main className="app-main" style={{ flex: 1, minWidth: 0, padding: '18px 24px', maxWidth: 1320, margin: '0 auto', width: '100%' }}>
+          {/* Breadcrumb */}
+          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 12 }}>
+            {activeMenuObj?.label} / <strong style={{ color: 'var(--text)' }}>{activeSubObj?.label}</strong>
+          </div>
+          {children}
+        </main>
+      </div>
+
+      {toast && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 20,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: '#1f2430',
+            color: '#fff',
+            padding: '10px 18px',
+            borderRadius: 8,
+            fontSize: 13,
+            fontWeight: 500,
+            zIndex: 200,
+            boxShadow: '0 6px 20px rgba(0,0,0,0.25)',
+          }}
+        >
+          {toast}
+        </div>
+      )}
+
+      <footer
+        style={{
+          borderTop: '1px solid var(--border)',
+          background: 'var(--surface)',
+          padding: '8px 18px',
+          fontSize: 12,
+          color: 'var(--muted)',
+          display: 'flex',
+          justifyContent: 'space-between',
+        }}
+      >
+        <span>Lab Software · Scope v5.1</span>
+        <span>Center-isolated · Deterministic rules engine · Excel (.xlsx) & Barcode-only</span>
+      </footer>
+    </div>
+  );
+};
