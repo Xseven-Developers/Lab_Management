@@ -1,0 +1,137 @@
+import { create } from 'zustand';
+import { apiFetch } from '../api/client';
+
+export interface MeResponse {
+  id: number;
+  username: string;
+  full_name: string;
+  lab_id: number;
+  lab_name: string;
+  role_code: string;
+  role_name: string;
+  location_id: number | null;
+  location_name: string;
+  location_code: string;
+  permissions: Record<string, string[]>;
+  actions: Record<string, boolean>;
+  menu_catalog: { menu: string; label: string; submenus: { key: string; label: string }[] }[];
+}
+
+interface AppState {
+  user: MeResponse | null;
+  viewMode: 'navbar' | 'sidebar';
+  theme: 'light' | 'dark';
+  toast: string | null;
+  activeMenu: string;
+  activeSub: string;
+  previewRole: string | null;
+  highlightedPatientId: number | null;
+  selectedRegistrationId: number | null;
+  setViewMode: (m: 'navbar' | 'sidebar') => void;
+  toggleTheme: () => void;
+  showToast: (msg: string) => void;
+  navigate: (menu: string, sub?: string) => void;
+  setPreviewRole: (roleCode: string | null) => void;
+  setHighlightedPatientId: (id: number | null) => void;
+  setSelectedRegistrationId: (id: number | null) => void;
+  loadMe: () => Promise<void>;
+  logout: () => void;
+}
+
+const PREVIEW_ROLE_PERMS: Record<string, Record<string, string[]>> = {
+  reception: {
+    dashboard: ['overview'],
+    patient: ['new', 'list', 'doctors'],
+    samples: ['tracking', 'home', 'camps', 'labels'],
+    results: ['patient-reports'],
+    accounting: ['invoices'],
+    reports: ['online'],
+  },
+  tech: {
+    dashboard: ['overview'],
+    samples: ['tracking', 'labels'],
+    results: ['entry', 'pending'],
+    stock: ['list', 'issue', 'expiry', 'test-wise'],
+    qc: ['runs', 'summary', 'equipment', 'machines'],
+    msds: ['tests', 'parameters', 'normal-values', 'interpretations'],
+  },
+  patho: {
+    dashboard: ['overview'],
+    results: ['entry', 'verification', 'critical', 'pending', 'patient-reports'],
+    qc: ['runs', 'summary'],
+    reports: ['templates', 'analytics'],
+    msds: ['tests', 'parameters', 'normal-values', 'interpretations'],
+  },
+  cashier: {
+    dashboard: ['overview'],
+    patient: ['list'],
+    accounting: ['invoices', 'payments'],
+    reports: ['online'],
+  },
+};
+
+export const useAppStore = create<AppState>((set, get) => ({
+  user: null,
+  viewMode: (localStorage.getItem('lab_view') as 'navbar' | 'sidebar') || 'navbar',
+  theme: (localStorage.getItem('lab_theme') as 'light' | 'dark') || 'light',
+  toast: null,
+  activeMenu: 'dashboard',
+  activeSub: 'overview',
+  previewRole: null,
+  highlightedPatientId: null,
+  selectedRegistrationId: null,
+
+  setViewMode: (m) => {
+    localStorage.setItem('lab_view', m);
+    set({ viewMode: m });
+  },
+
+  setPreviewRole: (roleCode) => {
+    set({ previewRole: roleCode, activeMenu: 'dashboard', activeSub: 'overview' });
+  },
+
+  toggleTheme: () => {
+    const next = get().theme === 'light' ? 'dark' : 'light';
+    localStorage.setItem('lab_theme', next);
+    document.documentElement.setAttribute('data-theme', next);
+    set({ theme: next });
+  },
+
+  showToast: (msg) => {
+    set({ toast: msg });
+    setTimeout(() => {
+      if (get().toast === msg) set({ toast: null });
+    }, 3200);
+  },
+
+  navigate: (menu, sub) => {
+    const u = get().user;
+    const pr = get().previewRole;
+    const perms = pr && PREVIEW_ROLE_PERMS[pr] ? PREVIEW_ROLE_PERMS[pr] : u?.permissions || {};
+    let targetSub = sub;
+    if (!targetSub && u) {
+      const allowed = perms[menu] || [];
+      targetSub = allowed[0] || 'overview';
+    }
+    set({ activeMenu: menu, activeSub: targetSub || 'overview' });
+  },
+
+  setHighlightedPatientId: (id) => set({ highlightedPatientId: id }),
+  setSelectedRegistrationId: (id) => set({ selectedRegistrationId: id }),
+
+  loadMe: async () => {
+    const me = await apiFetch<MeResponse>('/auth/me');
+    set({ user: me, previewRole: null });
+  },
+
+  logout: () => {
+    localStorage.removeItem('lab_token');
+    set({ user: null, previewRole: null, activeMenu: 'dashboard', activeSub: 'overview' });
+  },
+}));
+
+export function getEffectivePermissions(user: MeResponse | null, previewRole: string | null): Record<string, string[]> {
+  if (!user) return {};
+  if (previewRole && PREVIEW_ROLE_PERMS[previewRole]) return PREVIEW_ROLE_PERMS[previewRole];
+  return user.permissions;
+}

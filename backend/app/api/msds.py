@@ -1,0 +1,447 @@
+from decimal import Decimal
+from io import BytesIO
+from typing import Optional, List
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+import openpyxl
+from app.db.session import get_db
+from app.db.models import (
+    User, Test, TestCategory, Parameter, TestParameter,
+    ReferenceRange, Interpretation
+)
+from app.core.security import get_current_user
+from app.services.audit import write_audit
+
+router = APIRouter(prefix="/msds", tags=["MSDS (Masters)"])
+
+
+@router.get("/tests")
+def list_tests(
+    search: Optional[str] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Test).filter(Test.lab_id == user.lab_id, Test.deleted_at.is_(None))
+    tests = q.order_by(Test.code.asc()).all()
+    out = []
+    for t in tests:
+        if search:
+            sq = search.lower().strip()
+            if sq not in t.code.lower() and sq not in t.name.lower() and not (t.category and sq in t.category.name.lower()):
+                continue
+        out.append({
+            "id": t.id,
+            "code": t.code,
+            "name": t.name,
+            "category_id": t.category_id,
+            "category": t.category.name if t.category else "General",
+            "sample_type": t.sample_type,
+            "container": t.container,
+            "method": t.method,
+            "tat_hours": t.tat_hours,
+            "base_rate": float(t.base_rate),
+            "is_active": t.is_active,
+        })
+    return out
+
+
+@router.get("/tests/{test_id}/detail")
+def get_test_detail(test_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    t = db.query(Test).filter(Test.id == test_id, Test.lab_id == user.lab_id).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="Test not found")
+    tps = db.query(TestParameter).filter(TestParameter.test_id == t.id).order_by(TestParameter.sort_order.asc()).all()
+    params_out = []
+    for tp in tps:
+        p = tp.parameter
+        ranges = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).all()
+        params_out.append({
+            "parameter_id": p.id,
+            "name": p.name,
+            "unit": p.unit,
+            "decimals": p.decimals,
+            "result_type": p.result_type,
+            "sort_order": tp.sort_order,
+            "ranges": [
+                {
+                    "id": rr.id,
+                    "sex": rr.sex,
+                    "age_from": rr.age_from,
+                    "age_to": rr.age_to,
+                    "normal_low": float(rr.normal_low) if rr.normal_low is not None else None,
+                    "normal_high": float(rr.normal_high) if rr.normal_high is not None else None,
+                    "critical_low": float(rr.critical_low) if rr.critical_low is not None else None,
+                    "critical_high": float(rr.critical_high) if rr.critical_high is not None else None,
+                    "range_text": rr.range_text,
+                }
+                for rr in ranges
+            ],
+        })
+    return {
+        "id": t.id,
+        "code": t.code,
+        "name": t.name,
+        "category": t.category.name if t.category else "General",
+        "sample_type": t.sample_type,
+        "container": t.container,
+        "method": t.method,
+        "tat_hours": t.tat_hours,
+        "base_rate": float(t.base_rate),
+        "parameters": params_out,
+    }
+
+
+class TestCreate(BaseModel):
+    code: str
+    name: str
+    sample_type: str = "Serum"
+    container: str = "SST (Yellow)"
+    tat_hours: int = 6
+    base_rate: float = 500.0
+
+
+@router.post("/tests")
+def create_test(payload: TestCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    cat = db.query(TestCategory).filter(TestCategory.lab_id == user.lab_id).first()
+    t = Test(
+        lab_id=user.lab_id,
+        code=payload.code.strip().upper(),
+        name=payload.name.strip(),
+        category_id=cat.id if cat else None,
+        sample_type=payload.sample_type,
+        container=payload.container,
+        tat_hours=payload.tat_hours,
+        base_rate=Decimal(str(payload.base_rate)),
+    )
+    db.add(t)
+    write_audit(db, user, "CREATE_TEST", "test", t.code)
+    db.commit()
+    db.refresh(t)
+    return {"id": t.id, "code": t.code}
+
+
+@router.get("/tests/export")
+def export_tests_excel(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    tests = db.query(Test).filter(Test.lab_id == user.lab_id, Test.deleted_at.is_(None)).all()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Tests"
+    ws.append(["test_code", "test_name", "category", "sample_type", "container", "tat_hours", "base_rate", "is_active"])
+    for t in tests:
+        ws.append([
+            t.code, t.name, t.category.name if t.category else "General",
+            t.sample_type, t.container, t.tat_hours, float(t.base_rate), t.is_active
+        ])
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=msds-tests.xlsx"},
+    )
+
+
+@router.get("/tests/import-template")
+def download_tests_import_template(user: User = Depends(get_current_user)):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "TestsTemplate"
+    ws.append(["test_code", "test_name", "category", "sample_type", "container", "tat_hours", "base_rate"])
+    ws.append(["VITD", "Vitamin D (25-OH)", "Hormones", "Serum", "SST (Yellow)", 12, 2500])
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=tests-import-template.xlsx"},
+    )
+
+
+@router.post("/tests/import")
+async def import_tests_excel(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="Excel (.xlsx) files only — CSV is not supported")
+    content = await file.read()
+    wb = openpyxl.load_workbook(BytesIO(content), data_only=True)
+    ws = wb.active
+    rows = list(ws.iter_rows(values_only=True))
+    if len(rows) < 2:
+        raise HTTPException(status_code=400, detail="Excel file has no data rows")
+
+    cat_map = {c.name.lower(): c.id for c in db.query(TestCategory).filter(TestCategory.lab_id == user.lab_id).all()}
+    imported = 0
+    failed = []
+    for idx, row in enumerate(rows[1:], start=2):
+        code = str(row[0] or "").strip().upper() if len(row) > 0 else ""
+        name = str(row[1] or "").strip() if len(row) > 1 else ""
+        cat_name = str(row[2] or "General").strip() if len(row) > 2 else "General"
+        stype = str(row[3] or "Serum").strip() if len(row) > 3 else "Serum"
+        cont = str(row[4] or "SST (Yellow)").strip() if len(row) > 4 else "SST (Yellow)"
+        tat_raw = row[5] if len(row) > 5 else 6
+        rate_raw = row[6] if len(row) > 6 else 0
+
+        if not code or not name:
+            failed.append({"row": idx, "reason": "Missing test_code or test_name"})
+            continue
+        try:
+            tat = int(tat_raw or 6)
+            rate = Decimal(str(rate_raw or 0))
+        except Exception:
+            failed.append({"row": idx, "reason": "Invalid tat_hours or base_rate"})
+            continue
+
+        existing = db.query(Test).filter(Test.lab_id == user.lab_id, Test.code == code).first()
+        if existing:
+            existing.name = name
+            existing.sample_type = stype
+            existing.container = cont
+            existing.tat_hours = tat
+            existing.base_rate = rate
+        else:
+            db.add(Test(
+                lab_id=user.lab_id,
+                code=code,
+                name=name,
+                category_id=cat_map.get(cat_name.lower()),
+                sample_type=stype,
+                container=cont,
+                tat_hours=tat,
+                base_rate=rate,
+            ))
+        imported += 1
+
+    write_audit(db, user, "IMPORT_TESTS_XLSX", "test", file.filename, new_value=f"imported={imported}, failed={len(failed)}")
+    db.commit()
+    return {"imported_count": imported, "failed_rows": failed}
+
+
+@router.get("/parameters")
+def list_parameters(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    params = db.query(Parameter).filter(Parameter.lab_id == user.lab_id).all()
+    return [
+        {
+            "id": p.id,
+            "name": p.name,
+            "unit": p.unit,
+            "decimals": p.decimals,
+            "result_type": p.result_type,
+            "is_active": p.is_active,
+        }
+        for p in params
+    ]
+
+
+class ParameterCreate(BaseModel):
+    name: str
+    unit: Optional[str] = ""
+    decimals: int = 2
+    result_type: str = "numeric"
+    test_id: Optional[int] = None
+    normal_low: Optional[float] = None
+    normal_high: Optional[float] = None
+
+
+@router.post("/parameters")
+def create_parameter(payload: ParameterCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    p = Parameter(
+        lab_id=user.lab_id,
+        name=payload.name.strip(),
+        unit=payload.unit or "",
+        decimals=payload.decimals,
+        result_type=payload.result_type,
+    )
+    db.add(p)
+    db.flush()
+    if payload.test_id:
+        db.add(TestParameter(test_id=payload.test_id, parameter_id=p.id, sort_order=99))
+    if payload.normal_low is not None or payload.normal_high is not None:
+        db.add(ReferenceRange(
+            lab_id=user.lab_id,
+            parameter_id=p.id,
+            sex="All",
+            age_from=0,
+            age_to=120,
+            normal_low=Decimal(str(payload.normal_low)) if payload.normal_low is not None else None,
+            normal_high=Decimal(str(payload.normal_high)) if payload.normal_high is not None else None,
+            range_text=f"{payload.normal_low} – {payload.normal_high}" if payload.normal_low is not None and payload.normal_high is not None else None,
+        ))
+    write_audit(db, user, "CREATE_PARAMETER", "parameter", p.name)
+    db.commit()
+    db.refresh(p)
+    return {"id": p.id, "name": p.name}
+
+
+@router.get("/parameters/import-template")
+def download_parameters_template(user: User = Depends(get_current_user)):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "ParametersTemplate"
+    ws.append(["test_code", "parameter_name", "unit", "decimals", "result_type", "normal_low", "normal_high", "critical_low", "critical_high"])
+    ws.append(["CBC", "MCHC", "g/dL", 1, "numeric", 32.0, 36.0, "", ""])
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=parameters-import-template.xlsx"},
+    )
+
+
+@router.post("/parameters/import")
+async def import_parameters_excel(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="Excel (.xlsx) files only — CSV is not supported")
+    content = await file.read()
+    wb = openpyxl.load_workbook(BytesIO(content), data_only=True)
+    ws = wb.active
+    rows = list(ws.iter_rows(values_only=True))
+    if len(rows) < 2:
+        raise HTTPException(status_code=400, detail="Excel file has no data rows")
+
+    tests_by_code = {t.code.upper(): t for t in db.query(Test).filter(Test.lab_id == user.lab_id).all()}
+    imported = 0
+    failed = []
+    for idx, row in enumerate(rows[1:], start=2):
+        tcode = str(row[0] or "").strip().upper() if len(row) > 0 else ""
+        pname = str(row[1] or "").strip() if len(row) > 1 else ""
+        unit = str(row[2] or "").strip() if len(row) > 2 else ""
+        decimals = int(row[3] or 2) if len(row) > 3 and row[3] is not None else 2
+        rtype = str(row[4] or "numeric").strip() if len(row) > 4 else "numeric"
+        nl = row[5] if len(row) > 5 and row[5] not in (None, "") else None
+        nh = row[6] if len(row) > 6 and row[6] not in (None, "") else None
+        cl = row[7] if len(row) > 7 and row[7] not in (None, "") else None
+        ch = row[8] if len(row) > 8 and row[8] not in (None, "") else None
+
+        t = tests_by_code.get(tcode)
+        if not t or not pname:
+            failed.append({"row": idx, "reason": f"Invalid test_code '{tcode}' or missing parameter_name"})
+            continue
+
+        p = Parameter(lab_id=user.lab_id, name=pname, unit=unit, decimals=decimals, result_type=rtype)
+        db.add(p)
+        db.flush()
+        db.add(TestParameter(test_id=t.id, parameter_id=p.id, sort_order=99))
+        db.add(ReferenceRange(
+            lab_id=user.lab_id,
+            parameter_id=p.id,
+            sex="All",
+            age_from=0,
+            age_to=120,
+            normal_low=Decimal(str(nl)) if nl is not None else None,
+            normal_high=Decimal(str(nh)) if nh is not None else None,
+            critical_low=Decimal(str(cl)) if cl is not None else None,
+            critical_high=Decimal(str(ch)) if ch is not None else None,
+            range_text=f"{nl} – {nh}" if nl is not None and nh is not None else None,
+        ))
+        imported += 1
+
+    write_audit(db, user, "IMPORT_PARAMETERS_XLSX", "parameter", file.filename, new_value=f"imported={imported}, failed={len(failed)}")
+    db.commit()
+    return {"imported_count": imported, "failed_rows": failed}
+
+
+@router.get("/normal-values")
+def list_normal_values(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(ReferenceRange).filter(ReferenceRange.lab_id == user.lab_id).all()
+    return [
+        {
+            "id": r.id,
+            "parameter_id": r.parameter_id,
+            "parameter_name": r.parameter.name,
+            "unit": r.parameter.unit,
+            "sex": r.sex,
+            "age_from": r.age_from,
+            "age_to": r.age_to,
+            "normal_low": float(r.normal_low) if r.normal_low is not None else None,
+            "normal_high": float(r.normal_high) if r.normal_high is not None else None,
+            "critical_low": float(r.critical_low) if r.critical_low is not None else None,
+            "critical_high": float(r.critical_high) if r.critical_high is not None else None,
+            "range_text": r.range_text,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/interpretations")
+def list_interpretations(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(Interpretation).filter(Interpretation.lab_id == user.lab_id).all()
+    return [
+        {
+            "id": i.id,
+            "test_id": i.test_id,
+            "parameter_id": i.parameter_id,
+            "condition_type": i.condition_type,
+            "title": i.title,
+            "text": i.text,
+        }
+        for i in rows
+    ]
+
+
+class InterpretationCreateIn(BaseModel):
+    test_id: Optional[int] = None
+    parameter_id: Optional[int] = None
+    condition_type: str = "High"
+    title: str
+    text: str
+
+
+@router.post("/interpretations")
+def create_interpretation(payload: InterpretationCreateIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    interp = Interpretation(
+        lab_id=user.lab_id,
+        test_id=payload.test_id,
+        parameter_id=payload.parameter_id,
+        condition_type=payload.condition_type,
+        title=payload.title.strip(),
+        text=payload.text.strip(),
+    )
+    db.add(interp)
+    write_audit(db, user, "CREATE_INTERPRETATION", "interpretation", interp.title)
+    db.commit()
+    db.refresh(interp)
+    return {"id": interp.id, "title": interp.title}
+
+
+@router.delete("/interpretations/{interp_id}")
+def delete_interpretation(interp_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    interp = db.query(Interpretation).filter(Interpretation.id == interp_id, Interpretation.lab_id == user.lab_id).first()
+    if not interp:
+        raise HTTPException(status_code=404, detail="Interpretation not found")
+    db.delete(interp)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.delete("/tests/{test_id}")
+def delete_test(test_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    t = db.query(Test).filter(Test.id == test_id, Test.lab_id == user.lab_id).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="Test not found")
+    t.is_active = False
+    write_audit(db, user, "DELETE_TEST", "test", t.code)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.delete("/parameters/{param_id}")
+def delete_parameter(param_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    p = db.query(TestParameter).filter(TestParameter.id == param_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Parameter not found")
+    db.delete(p)
+    db.commit()
+    return {"deleted": True}
