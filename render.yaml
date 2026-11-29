@@ -11,7 +11,7 @@ services:
       - key: SECRET_KEY
         generateValue: true
       - key: CORS_ORIGINS
-        value: https://ahmedali41.github.io,http://localhost:5173
+        value: https://xseven-developers.github.io,https://ahmedali41.github.io,http://localhost:5173
       - key: DATABASE_URL
         fromDatabase:
           name: lab-management-db
