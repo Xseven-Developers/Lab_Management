@@ -138,13 +138,25 @@ def get_registration_results(
             res = existing_map.get(p.id)
             _, _, _, norm_text = evaluate_flag(db, p, "", pat.gender, pat.age_years)
             from app.db.models import ReferenceRange
-            rr = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).first()
+            all_rr = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).all()
+            age_v = pat.age_years if pat.age_years is not None else 30
+            rr = next((x for x in all_rr if x.sex.lower() == (pat.gender or "").lower() and x.age_from <= age_v <= x.age_to), None)
+            if not rr:
+                rr = next((x for x in all_rr if x.sex in ("All", "Any") and x.age_from <= age_v <= x.age_to), all_rr[0] if all_rr else None)
             params_out.append({
                 "parameter_id": p.id,
+                "code": p.code or f"P{tp.sort_order:02d}",
                 "name": p.name,
+                "group_header": p.group_header or "",
+                "method": p.method or "",
                 "unit": p.unit or "",
                 "result_type": p.result_type,
                 "decimals": p.decimals,
+                "required_before_verify": p.required_before_verify,
+                "dropdown_options": p.dropdown_options or "",
+                "formula_expression": p.formula_expression or "",
+                "default_note": p.default_note or "",
+                "default_interpretation": p.default_interpretation or "",
                 "normal_range_text": (res.normal_range_text if res and res.normal_range_text else norm_text) or "—",
                 "normal_low": float(rr.normal_low) if rr and rr.normal_low is not None else None,
                 "normal_high": float(rr.normal_high) if rr and rr.normal_high is not None else None,
@@ -153,7 +165,7 @@ def get_registration_results(
                 "value_text": res.value_text if res else "",
                 "symbol": res.symbol if res else "",
                 "flag": res.flag if res else None,
-                "interpretation": res.interpretation if res else "",
+                "interpretation": (res.interpretation if res and res.interpretation else p.default_interpretation) or "",
                 "entered_at": res.entered_at.isoformat() if res else None,
             })
         # If test has no parameters (e.g. Blood Group), provide a single virtual/direct entry

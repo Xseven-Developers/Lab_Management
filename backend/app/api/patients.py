@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from decimal import Decimal
 from io import BytesIO
 from typing import Optional, List
@@ -36,6 +36,8 @@ def _next_number(db: Session, lab_id: int, kind: str) -> str:
 def list_patients(
     search: Optional[str] = Query(None),
     location_id: Optional[int] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -43,6 +45,12 @@ def list_patients(
     q = db.query(Patient).filter(Patient.lab_id == user.lab_id, Patient.deleted_at.is_(None))
     if scope_loc:
         q = q.filter(Patient.location_id == scope_loc)
+    if date_from:
+        dt_f = datetime.strptime(date_from, "%Y-%m-%d")
+        q = q.filter(Patient.created_at >= dt_f)
+    if date_to:
+        dt_t = datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1)
+        q = q.filter(Patient.created_at < dt_t)
     if search:
         s_raw = search.strip()
         s = f"%{s_raw}%"
@@ -301,19 +309,24 @@ def get_patient_detail(patient_id: int, user: User = Depends(get_current_user), 
             {
                 "id": r.id,
                 "lab_number": r.lab_number,
+                "doctor_id": r.doctor_id,
+                "panel_id": r.panel_id,
+                "patient_type": r.patient_type,
                 "priority": r.priority,
                 "collection_type": r.collection_type,
                 "status": r.status,
-                "priority": r.priority,
                 "registered_at": r.registered_at.isoformat(),
                 "tests": [rt.test.name for rt in r.tests],
-                "test_items": [{"name": rt.test.name, "rate": float(rt.rate)} for rt in r.tests],
+                "test_ids": [rt.test_id for rt in r.tests],
+                "test_items": [{"test_id": rt.test_id, "name": rt.test.name, "rate": float(rt.rate)} for rt in r.tests],
                 "invoice": (
                     {
+                        "id": inv.id,
                         "invoice_number": inv.invoice_number,
                         "total": float(inv.total),
                         "paid": float(inv.paid),
                         "balance": float(inv.balance),
+                        "discount_amount": float(inv.discount_amount),
                     }
                     if (inv := db.query(Invoice).filter(Invoice.registration_id == r.id).first())
                     else None
@@ -681,6 +694,79 @@ def update_patient(patient_id: int, payload: PatientUpdateIn, user: User = Depen
     write_audit(db, user, "UPDATE_PATIENT", "patient", pat.mr_number, patient_id=pat.id)
     db.commit()
     return {"updated": True, "id": pat.id}
+
+
+@router.put("/registrations/{reg_id}")
+def update_registration(reg_id: int, payload: RegistrationCreateRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    reg = db.query(Registration).filter(Registration.id == reg_id, Registration.lab_id == user.lab_id).first()
+    if not reg:
+        raise HTTPException(status_code=404, detail="Registration not found")
+    scoped_loc = resolve_location_scope(user, None)
+    if scoped_loc is not None and reg.location_id != scoped_loc:
+        raise HTTPException(status_code=403, detail="Not authorized to modify registrations from another center")
+    if payload.paid_amount < 0 or payload.discount_value < 0:
+        raise HTTPException(status_code=400, detail="Amounts cannot be negative")
+    if payload.age_years is not None and (payload.age_years < 0 or payload.age_years > 150):
+        raise HTTPException(status_code=400, detail="Invalid patient age")
+
+    pat = reg.patient
+    pat.name = payload.name.strip()
+    pat.father_name = payload.father_name
+    pat.age_years = payload.age_years or pat.age_years
+    pat.gender = payload.gender
+    pat.mobile = payload.mobile.strip()
+    pat.cnic = payload.cnic
+    pat.blood_group = payload.blood_group
+    pat.address = payload.address
+    pat.ghcc_number = payload.ghcc_number
+    pat.referring_doctor_id = payload.doctor_id
+    pat.panel_id = payload.panel_id
+
+    reg.doctor_id = payload.doctor_id
+    reg.panel_id = payload.panel_id
+    reg.patient_type = payload.patient_type
+    reg.priority = payload.priority
+    reg.collection_type = payload.collection_type
+
+    # Sync newly added tests cleanly
+    existing_rt_map = {rt.test_id: rt for rt in reg.tests}
+    new_tid_set = set(payload.test_ids)
+    for rt in list(reg.tests):
+        if rt.test_id not in new_tid_set and rt.status == "Pending":
+            db.delete(rt)
+    subtotal = Decimal("0.00")
+    for tid in payload.test_ids:
+        t = db.query(Test).filter(Test.id == tid, Test.lab_id == user.lab_id).first()
+        if not t:
+            continue
+        if tid in existing_rt_map:
+            subtotal += Decimal(existing_rt_map[tid].rate)
+        else:
+            rate_val, rate_src = resolve_test_rate(db, user.lab_id, t, reg.location_id, payload.doctor_id, payload.panel_id)
+            db.add(RegistrationTest(
+                registration_id=reg.id,
+                test_id=tid,
+                rate=rate_val,
+                rate_source=rate_src,
+                sample_type=t.sample_type,
+                status="Pending",
+            ))
+            subtotal += rate_val
+
+    inv = db.query(Invoice).filter(Invoice.registration_id == reg.id).first()
+    if inv:
+        disc_val = Decimal(str(payload.discount_value or 0))
+        disc_amt = (subtotal * disc_val / Decimal("100")).quantize(Decimal("0.01")) if payload.discount_type == "percent" else disc_val.quantize(Decimal("0.01"))
+        disc_amt = min(disc_amt, subtotal)
+        total = max(Decimal("0.00"), subtotal - disc_amt)
+        inv.subtotal = subtotal
+        inv.discount_amount = disc_amt
+        inv.total = total
+        inv.balance = max(Decimal("0.00"), total - Decimal(inv.paid))
+
+    write_audit(db, user, "UPDATE_REGISTRATION", "registration", reg.lab_number, patient_id=pat.id)
+    db.commit()
+    return {"updated": True, "registration_id": reg.id, "patient_id": pat.id, "lab_number": reg.lab_number}
 
 
 @router.delete("/patients/{patient_id}")

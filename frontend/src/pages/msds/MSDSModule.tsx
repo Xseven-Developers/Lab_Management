@@ -17,7 +17,7 @@ export const MSDSModule: React.FC = () => {
   const [editorModal, setEditorModal] = useState<{
     mode: 'create' | 'edit';
     id?: number;
-    tab: 'settings' | 'params';
+    tab: 'settings' | 'params' | 'interpretations';
     code: string;
     name: string;
     category_name: string;
@@ -26,22 +26,37 @@ export const MSDSModule: React.FC = () => {
     method: string;
     tat_hours: string;
     base_rate: string;
+    report_template: string;
     is_active: boolean;
     parameters: {
       parameter_id?: number;
+      code: string;
       name: string;
+      group_header: string;
+      method: string;
       unit: string;
       result_type: string;
       decimals: number;
-      sex: string;
-      age_from: number;
-      age_to: number;
-      normal_low: string;
-      normal_high: string;
-      critical_low: string;
-      critical_high: string;
-      formula?: string;
-      options_csv?: string;
+      required_before_verify: boolean;
+      dropdown_options: string;
+      formula_expression: string;
+      default_note: string;
+      default_interpretation: string;
+      ranges: {
+        sex: string;
+        age_from: number;
+        age_to: number;
+        normal_low: string;
+        normal_high: string;
+        critical_low: string;
+        critical_high: string;
+      }[];
+    }[];
+    interpretations: {
+      parameter_name: string;
+      title: string;
+      condition_type: string;
+      text: string;
     }[];
   } | null>(null);
   const [catalogTab, setCatalogTab] = useState<'catalog' | 'categories' | 'specimens' | 'methods'>('catalog');
@@ -480,14 +495,35 @@ export const MSDSModule: React.FC = () => {
       method: '',
       tat_hours: '6',
       base_rate: '500',
+      report_template: 'Standard laboratory A4',
       is_active: true,
       parameters: [
-        { name: '', unit: '', result_type: 'numeric', decimals: 2, sex: 'All', age_from: 0, age_to: 120, normal_low: '', normal_high: '', critical_low: '', critical_high: '' },
+        {
+          code: 'P01',
+          name: '',
+          group_header: '',
+          method: '',
+          unit: '',
+          result_type: 'numeric',
+          decimals: 2,
+          required_before_verify: true,
+          dropdown_options: '',
+          formula_expression: '',
+          default_note: '',
+          default_interpretation: '',
+          ranges: [{ sex: 'Any', age_from: 0, age_to: 120, normal_low: '', normal_high: '', critical_low: '', critical_high: '' }],
+        },
       ],
+      interpretations: [],
     });
 
-  const openEditTestModal = async (t: any, initialTab: 'settings' | 'params' = 'params') => {
+  const openEditTestModal = async (t: any, initialTab: 'settings' | 'params' | 'interpretations' = 'params') => {
     const d = await apiFetch<any>(`/msds/tests/${t.id}/detail`);
+    const pidToName: Record<number, string> = {};
+    (d.parameters || []).forEach((p: any) => {
+      pidToName[p.parameter_id] = p.name;
+    });
+    setExpandedParamIdx(null);
     setEditorModal({
       mode: 'edit',
       id: d.id,
@@ -500,34 +536,38 @@ export const MSDSModule: React.FC = () => {
       method: d.method || '',
       tat_hours: String(d.tat_hours ?? 6),
       base_rate: String(d.base_rate ?? 0),
-      is_active: t.is_active !== false,
-      parameters: (d.parameters || []).map((p: any) => {
-        const rr = p.ranges?.[0] || {};
-        let formula = '';
-        let options_csv = '';
-        try {
-          const fm = JSON.parse(localStorage.getItem('param_formulas') || '{}');
-          formula = fm[`${d.code}::${p.name}`.toLowerCase()] || '';
-          const om = JSON.parse(localStorage.getItem('param_options_map') || '{}');
-          options_csv = om[p.name.toLowerCase()] || '';
-        } catch {}
-        return {
-          parameter_id: p.parameter_id,
-          name: p.name || '',
-          unit: p.unit || '',
-          result_type: p.result_type || 'numeric',
-          decimals: p.decimals ?? 2,
-          sex: rr.sex || 'All',
+      report_template: d.report_template || 'Standard laboratory A4',
+      is_active: d.is_active !== false,
+      parameters: (d.parameters || []).map((p: any, i: number) => ({
+        parameter_id: p.parameter_id,
+        code: p.code || `P${String(i + 1).padStart(2, '0')}`,
+        name: p.name || '',
+        group_header: p.group_header || '',
+        method: p.method || '',
+        unit: p.unit || '',
+        result_type: p.result_type || 'numeric',
+        decimals: p.decimals ?? 2,
+        required_before_verify: p.required_before_verify !== false,
+        dropdown_options: p.dropdown_options || '',
+        formula_expression: p.formula_expression || '',
+        default_note: p.default_note || '',
+        default_interpretation: p.default_interpretation || '',
+        ranges: (p.ranges && p.ranges.length > 0 ? p.ranges : [{ sex: 'Any', age_from: 0, age_to: 120, normal_low: null, normal_high: null, critical_low: null, critical_high: null }]).map((rr: any) => ({
+          sex: rr.sex === 'All' ? 'Any' : (rr.sex || 'Any'),
           age_from: rr.age_from ?? 0,
           age_to: rr.age_to ?? 120,
           normal_low: rr.normal_low != null ? String(rr.normal_low) : '',
           normal_high: rr.normal_high != null ? String(rr.normal_high) : '',
           critical_low: rr.critical_low != null ? String(rr.critical_low) : '',
           critical_high: rr.critical_high != null ? String(rr.critical_high) : '',
-          formula,
-          options_csv,
-        };
-      }),
+        })),
+      })),
+      interpretations: (d.interpretations || []).map((it: any) => ({
+        parameter_name: it.parameter_id ? (pidToName[it.parameter_id] || '') : '',
+        title: it.title || '',
+        condition_type: it.condition_type || 'manual',
+        text: it.text || '',
+      })),
     });
   };
 
@@ -909,39 +949,46 @@ export const MSDSModule: React.FC = () => {
       )}
       {editorModal && (
         <div className="modal-backdrop">
-          <div className="modal-card" style={{ maxWidth: 960 }}>
-            <div className="between" style={{ marginBottom: 12 }}>
+          <div className="modal-card" style={{ maxWidth: 1080 }}>
+            <div className="between" style={{ marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid var(--border)' }}>
               <div>
                 <h2 style={{ margin: 0 }}>
-                  {editorModal.mode === 'create' ? 'New Test Definition' : `${editorModal.code} — ${editorModal.name}`}
+                  {editorModal.mode === 'create' ? 'New test definition' : `${editorModal.code} — ${editorModal.name}`}
                 </h2>
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  Test Master · Changes apply to future registrations
+                  Test master / {editorModal.mode === 'create' ? 'New test' : editorModal.code} · Changes apply to future registrations
                 </div>
               </div>
-              <div className="row" style={{ gap: 8 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className={editorModal.tab === 'settings' ? 'small primary' : 'small'}
                   onClick={() => setEditorModal({ ...editorModal, tab: 'settings' })}
                 >
-                  Test Settings
+                  Test settings
                 </button>
                 <button
                   type="button"
                   className={editorModal.tab === 'params' ? 'small primary' : 'small'}
                   onClick={() => setEditorModal({ ...editorModal, tab: 'params' })}
                 >
-                  Parameters &amp; Ranges ({editorModal.parameters.length})
+                  Parameters &amp; ranges ({editorModal.parameters.length})
+                </button>
+                <button
+                  type="button"
+                  className={editorModal.tab === 'interpretations' ? 'small primary' : 'small'}
+                  onClick={() => setEditorModal({ ...editorModal, tab: 'interpretations' })}
+                >
+                  Interpretations ({editorModal.interpretations.length})
                 </button>
                 <button type="button" className="small" onClick={() => setEditorModal(null)}>Close</button>
               </div>
             </div>
 
-            {editorModal.tab === 'settings' ? (
+            {editorModal.tab === 'settings' && (
               <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <label>
-                  Test Name *
+                  Test name *
                   <input
                     value={editorModal.name}
                     onChange={(e) => setEditorModal({ ...editorModal, name: e.target.value })}
@@ -949,7 +996,7 @@ export const MSDSModule: React.FC = () => {
                   />
                 </label>
                 <label>
-                  Test Code *
+                  Test code *
                   <input
                     value={editorModal.code}
                     readOnly={editorModal.mode === 'edit'}
@@ -958,39 +1005,62 @@ export const MSDSModule: React.FC = () => {
                   />
                 </label>
                 <label>
-                  Department / Category *
+                  Department *
                   <input
+                    list="cat-list-opts"
                     value={editorModal.category_name}
                     onChange={(e) => setEditorModal({ ...editorModal, category_name: e.target.value })}
-                    placeholder="e.g. Haematology, Biochemistry"
+                    placeholder="Biochemistry"
                   />
+                  <datalist id="cat-list-opts">
+                    {customCategories.map((c) => <option key={c} value={c} />)}
+                  </datalist>
                 </label>
                 <label>
-                  Specimen / Sample Type *
-                  <input
+                  Specimen *
+                  <select
                     value={editorModal.sample_type}
-                    onChange={(e) => setEditorModal({ ...editorModal, sample_type: e.target.value })}
-                    placeholder="Serum, Whole Blood, Urine"
-                  />
-                </label>
-                <label>
-                  Container *
-                  <input
-                    value={editorModal.container}
-                    onChange={(e) => setEditorModal({ ...editorModal, container: e.target.value })}
-                    placeholder="SST (Yellow), EDTA (Purple)"
-                  />
+                    onChange={(e) => {
+                      const sp = specimensList.find((x) => x.name === e.target.value);
+                      setEditorModal({
+                        ...editorModal,
+                        sample_type: e.target.value,
+                        container: sp ? sp.container : editorModal.container,
+                      });
+                    }}
+                  >
+                    {!specimensList.some((x) => x.name === editorModal.sample_type) && (
+                      <option value={editorModal.sample_type}>{editorModal.sample_type}</option>
+                    )}
+                    {specimensList.map((sp) => (
+                      <option key={sp.name} value={sp.name}>{sp.name} ({sp.container})</option>
+                    ))}
+                  </select>
                 </label>
                 <label>
                   Method
                   <input
+                    list="method-list-opts"
                     value={editorModal.method}
                     onChange={(e) => setEditorModal({ ...editorModal, method: e.target.value })}
                     placeholder="e.g. Spectrophotometry, CLIA"
                   />
+                  <datalist id="method-list-opts">
+                    {methodsList.map((m) => <option key={m} value={m} />)}
+                  </datalist>
                 </label>
                 <label>
-                  Base Rate (Rs)
+                  Report template
+                  <select
+                    value={editorModal.report_template}
+                    onChange={(e) => setEditorModal({ ...editorModal, report_template: e.target.value })}
+                  >
+                    <option value="Standard laboratory A4">Standard laboratory A4</option>
+                    <option value="Compact result sheet">Compact result sheet</option>
+                  </select>
+                </label>
+                <label>
+                  Base rate (PKR)
                   <input
                     type="number"
                     min={0}
@@ -999,7 +1069,7 @@ export const MSDSModule: React.FC = () => {
                   />
                 </label>
                 <label>
-                  Turnaround Target (Hours)
+                  Turnaround target (hours)
                   <input
                     type="number"
                     min={0}
@@ -1013,33 +1083,53 @@ export const MSDSModule: React.FC = () => {
                     checked={editorModal.is_active}
                     onChange={(e) => setEditorModal({ ...editorModal, is_active: e.target.checked })}
                   />
-                  <span>Available for new registrations (Active)</span>
+                  <span>Available for new registrations</span>
                 </label>
+                <div style={{ gridColumn: '1 / -1', fontSize: 12, color: 'var(--muted)' }}>
+                  Container is linked cleanly to Specimen ({editorModal.container}). Maintained rate lists control invoice prices.
+                </div>
               </div>
-            ) : (
+            )}
+
+            {editorModal.tab === 'params' && (
               <div>
-                <div className="between" style={{ marginBottom: 10 }}>
+                <div className="between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
                   <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    Numeric, pos/neg, blood group, or text parameters with normal &amp; critical reference ranges.
+                    Numeric, text or choice results. Blank limits remain unconfigured. Critical limits are inclusive.
                   </span>
                   <div className="row" style={{ gap: 6 }}>
                     <button type="button" className="small" onClick={() => setPasteModal({ text: '' })}>
-                      Paste Rows
+                      Paste rows
                     </button>
                     <button
                       type="button"
                       className="small primary"
-                      onClick={() =>
+                      onClick={() => {
+                        const nextCode = `P${String(editorModal.parameters.length + 1).padStart(2, '0')}`;
                         setEditorModal({
                           ...editorModal,
                           parameters: [
                             ...editorModal.parameters,
-                            { name: '', unit: '', result_type: 'numeric', decimals: 2, sex: 'All', age_from: 0, age_to: 120, normal_low: '', normal_high: '', critical_low: '', critical_high: '' },
+                            {
+                              code: nextCode,
+                              name: '',
+                              group_header: '',
+                              method: '',
+                              unit: '',
+                              result_type: 'numeric',
+                              decimals: 2,
+                              required_before_verify: true,
+                              dropdown_options: '',
+                              formula_expression: '',
+                              default_note: '',
+                              default_interpretation: '',
+                              ranges: [{ sex: 'Any', age_from: 0, age_to: 120, normal_low: '', normal_high: '', critical_low: '', critical_high: '' }],
+                            },
                           ],
-                        })
-                      }
+                        });
+                      }}
                     >
-                      + Add Parameter
+                      + Add parameter
                     </button>
                   </div>
                 </div>
@@ -1047,219 +1137,526 @@ export const MSDSModule: React.FC = () => {
                   <table>
                     <thead>
                       <tr>
-                        <th>Parameter Name *</th>
-                        <th style={{ width: 90 }}>Unit</th>
-                        <th style={{ width: 115 }}>Type</th>
-                        <th style={{ width: 85 }}>Norm Low</th>
-                        <th style={{ width: 85 }}>Norm High</th>
-                        <th style={{ width: 85 }}>Crit Low</th>
-                        <th style={{ width: 85 }}>Crit High</th>
-                        <th style={{ width: 80 }}>Sex</th>
-                        <th style={{ width: 65 }}>Action</th>
+                        <th>Parameter / Code *</th>
+                        <th style={{ width: 105 }}>Type</th>
+                        <th style={{ width: 85 }}>Unit</th>
+                        <th style={{ width: 150 }}>Reference Low / High</th>
+                        <th style={{ width: 150 }}>Critical ≤ / ≥</th>
+                        <th style={{ width: 175 }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {editorModal.parameters.map((pr, idx) => (
-                        <React.Fragment key={idx}>
-                        <tr>
-                          <td>
-                            <input
-                              value={pr.name}
-                              onChange={(e) => {
-                                const next = [...editorModal.parameters];
-                                next[idx] = { ...pr, name: e.target.value };
-                                setEditorModal({ ...editorModal, parameters: next });
-                              }}
-                              placeholder="e.g. Hemoglobin"
-                              style={{ width: '100%' }}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              value={pr.unit}
-                              onChange={(e) => {
-                                const next = [...editorModal.parameters];
-                                next[idx] = { ...pr, unit: e.target.value };
-                                setEditorModal({ ...editorModal, parameters: next });
-                              }}
-                              placeholder="g/dL"
-                              style={{ width: '100%' }}
-                            />
-                          </td>
-                          <td>
-                            <select
-                              value={pr.result_type}
-                              onChange={(e) => {
-                                const next = [...editorModal.parameters];
-                                next[idx] = { ...pr, result_type: e.target.value };
-                                setEditorModal({ ...editorModal, parameters: next });
-                              }}
-                              style={{ width: '100%' }}
-                            >
-                              <option value="numeric">numeric</option>
-                              <option value="pos_neg">pos_neg</option>
-                              <option value="blood_group">blood_group</option>
-                              <option value="text">text</option>
-                            </select>
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              step="any"
-                              value={pr.normal_low}
-                              onChange={(e) => {
-                                const next = [...editorModal.parameters];
-                                next[idx] = { ...pr, normal_low: e.target.value };
-                                setEditorModal({ ...editorModal, parameters: next });
-                              }}
-                              style={{ width: '100%' }}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              step="any"
-                              value={pr.normal_high}
-                              onChange={(e) => {
-                                const next = [...editorModal.parameters];
-                                next[idx] = { ...pr, normal_high: e.target.value };
-                                setEditorModal({ ...editorModal, parameters: next });
-                              }}
-                              style={{ width: '100%' }}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              step="any"
-                              value={pr.critical_low}
-                              onChange={(e) => {
-                                const next = [...editorModal.parameters];
-                                next[idx] = { ...pr, critical_low: e.target.value };
-                                setEditorModal({ ...editorModal, parameters: next });
-                              }}
-                              style={{ width: '100%' }}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              step="any"
-                              value={pr.critical_high}
-                              onChange={(e) => {
-                                const next = [...editorModal.parameters];
-                                next[idx] = { ...pr, critical_high: e.target.value };
-                                setEditorModal({ ...editorModal, parameters: next });
-                              }}
-                              style={{ width: '100%' }}
-                            />
-                          </td>
-                          <td>
-                            <select
-                              value={pr.sex}
-                              onChange={(e) => {
-                                const next = [...editorModal.parameters];
-                                next[idx] = { ...pr, sex: e.target.value };
-                                setEditorModal({ ...editorModal, parameters: next });
-                              }}
-                              style={{ width: '100%' }}
-                            >
-                              <option value="All">All</option>
-                              <option value="Male">Male</option>
-                              <option value="Female">Female</option>
-                            </select>
-                          </td>
-                          <td>
-                            <div className="row" style={{ gap: 4 }}>
-                              <button
-                                type="button"
-                                className="small"
-                                onClick={() => setExpandedParamIdx(expandedParamIdx === idx ? null : idx)}
-                              >
-                                {expandedParamIdx === idx ? 'Hide' : 'Detail'}
-                              </button>
-                              <button
-                                type="button"
-                                className="small danger"
-                                onClick={() =>
-                                  setEditorModal({
-                                    ...editorModal,
-                                    parameters: editorModal.parameters.filter((_, i) => i !== idx),
-                                  })
-                                }
-                              >
-                                ×
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                        {expandedParamIdx === idx && (
-                          <tr>
-                            <td colSpan={9} style={{ background: 'var(--surface2)', padding: 10 }}>
-                              <div className="grid4" style={{ gap: 8 }}>
-                                <label style={{ fontSize: 11.5 }}>
-                                  Age From (yrs)
+                      {editorModal.parameters.map((pr, idx) => {
+                        const r0 = pr.ranges[0] || { sex: 'Any', age_from: 0, age_to: 120, normal_low: '', normal_high: '', critical_low: '', critical_high: '' };
+                        const updateFirstRange = (patch: any) => {
+                          const next = [...editorModal.parameters];
+                          const nextRanges = [...(pr.ranges.length ? pr.ranges : [r0])];
+                          nextRanges[0] = { ...nextRanges[0], ...patch };
+                          next[idx] = { ...pr, ranges: nextRanges };
+                          setEditorModal({ ...editorModal, parameters: next });
+                        };
+                        const moveParam = (dir: -1 | 1) => {
+                          const target = idx + dir;
+                          if (target < 0 || target >= editorModal.parameters.length) return;
+                          const next = [...editorModal.parameters];
+                          [next[idx], next[target]] = [next[target], next[idx]];
+                          setEditorModal({ ...editorModal, parameters: next });
+                          setExpandedParamIdx(expandedParamIdx === idx ? target : expandedParamIdx);
+                        };
+                        return (
+                          <React.Fragment key={idx}>
+                            <tr>
+                              <td>
+                                <div style={{ display: 'flex', gap: 6 }}>
                                   <input
-                                    type="number"
-                                    min={0}
-                                    value={pr.age_from}
+                                    value={pr.name}
                                     onChange={(e) => {
                                       const next = [...editorModal.parameters];
-                                      next[idx] = { ...pr, age_from: Number(e.target.value) || 0 };
+                                      next[idx] = { ...pr, name: e.target.value };
                                       setEditorModal({ ...editorModal, parameters: next });
                                     }}
+                                    placeholder="Parameter name"
+                                    style={{ flex: 1, minWidth: 130 }}
                                   />
-                                </label>
-                                <label style={{ fontSize: 11.5 }}>
-                                  Age To (yrs)
                                   <input
-                                    type="number"
-                                    min={0}
-                                    value={pr.age_to}
+                                    value={pr.code}
                                     onChange={(e) => {
                                       const next = [...editorModal.parameters];
-                                      next[idx] = { ...pr, age_to: Number(e.target.value) || 120 };
+                                      next[idx] = { ...pr, code: e.target.value.toUpperCase() };
                                       setEditorModal({ ...editorModal, parameters: next });
                                     }}
+                                    placeholder="P01"
+                                    style={{ width: 64 }}
                                   />
-                                </label>
-                                <label style={{ fontSize: 11.5 }}>
-                                  Formula Calculation (optional)
-                                  <input
-                                    value={pr.formula || ''}
-                                    onChange={(e) => {
-                                      const next = [...editorModal.parameters];
-                                      next[idx] = { ...pr, formula: e.target.value };
-                                      setEditorModal({ ...editorModal, parameters: next });
-                                    }}
-                                    placeholder="e.g. Cholesterol - HDL - (Triglycerides / 5)"
-                                  />
-                                </label>
-                                <label style={{ fontSize: 11.5 }}>
-                                  Possible Results (Autocomplete CSV)
-                                  <input
-                                    value={pr.options_csv || ''}
-                                    onChange={(e) => {
-                                      const next = [...editorModal.parameters];
-                                      next[idx] = { ...pr, options_csv: e.target.value };
-                                      setEditorModal({ ...editorModal, parameters: next });
-                                    }}
-                                    placeholder="Positive, Negative, Trace"
-                                  />
-                                </label>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                        </React.Fragment>
-                      ))}
+                                </div>
+                              </td>
+                              <td>
+                                <select
+                                  value={pr.result_type}
+                                  onChange={(e) => {
+                                    const next = [...editorModal.parameters];
+                                    next[idx] = { ...pr, result_type: e.target.value };
+                                    setEditorModal({ ...editorModal, parameters: next });
+                                  }}
+                                  style={{ width: '100%' }}
+                                >
+                                  <option value="numeric">numeric</option>
+                                  <option value="text">text</option>
+                                  <option value="choice">choice</option>
+                                  <option value="pos_neg">pos_neg</option>
+                                  <option value="blood_group">blood_group</option>
+                                </select>
+                              </td>
+                              <td>
+                                <input
+                                  value={pr.unit}
+                                  onChange={(e) => {
+                                    const next = [...editorModal.parameters];
+                                    next[idx] = { ...pr, unit: e.target.value };
+                                    setEditorModal({ ...editorModal, parameters: next });
+                                  }}
+                                  placeholder="g/dL"
+                                  style={{ width: '100%' }}
+                                />
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', gap: 4 }}>
+                                  <input type="number" step="any" placeholder="Low" value={r0.normal_low} onChange={(e) => updateFirstRange({ normal_low: e.target.value })} style={{ width: '50%' }} />
+                                  <input type="number" step="any" placeholder="High" value={r0.normal_high} onChange={(e) => updateFirstRange({ normal_high: e.target.value })} style={{ width: '50%' }} />
+                                </div>
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', gap: 4 }}>
+                                  <input type="number" step="any" placeholder="≤" value={r0.critical_low} onChange={(e) => updateFirstRange({ critical_low: e.target.value })} style={{ width: '50%' }} />
+                                  <input type="number" step="any" placeholder="≥" value={r0.critical_high} onChange={(e) => updateFirstRange({ critical_high: e.target.value })} style={{ width: '50%' }} />
+                                </div>
+                              </td>
+                              <td>
+                                <div className="row" style={{ gap: 4 }}>
+                                  <button type="button" className="small" disabled={idx === 0} onClick={() => moveParam(-1)} title="Move up">↑</button>
+                                  <button type="button" className="small" disabled={idx === editorModal.parameters.length - 1} onClick={() => moveParam(1)} title="Move down">↓</button>
+                                  <button
+                                    type="button"
+                                    className="small primary"
+                                    onClick={() => setExpandedParamIdx(expandedParamIdx === idx ? null : idx)}
+                                  >
+                                    {expandedParamIdx === idx ? 'Close' : 'Detail'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="small danger"
+                                    onClick={() =>
+                                      setEditorModal({
+                                        ...editorModal,
+                                        parameters: editorModal.parameters.filter((_, i) => i !== idx),
+                                      })
+                                    }
+                                    title="Remove"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                            {expandedParamIdx === idx && (
+                              <tr>
+                                <td colSpan={6} style={{ background: 'var(--surface2)', padding: 14, borderBottom: '2px solid var(--border2)' }}>
+                                  <div className="form-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 12 }}>
+                                    <label style={{ fontSize: 12 }}>
+                                      Parameter group header
+                                      <input
+                                        value={pr.group_header}
+                                        onChange={(e) => {
+                                          const next = [...editorModal.parameters];
+                                          next[idx] = { ...pr, group_header: e.target.value };
+                                          setEditorModal({ ...editorModal, parameters: next });
+                                        }}
+                                        placeholder="e.g. Differential Count"
+                                      />
+                                    </label>
+                                    <label style={{ fontSize: 12 }}>
+                                      Method (Parameter)
+                                      <input
+                                        list="method-list-opts"
+                                        value={pr.method}
+                                        onChange={(e) => {
+                                          const next = [...editorModal.parameters];
+                                          next[idx] = { ...pr, method: e.target.value };
+                                          setEditorModal({ ...editorModal, parameters: next });
+                                        }}
+                                        placeholder="e.g. Flow Cytometry"
+                                      />
+                                    </label>
+                                    <label style={{ fontSize: 12 }}>
+                                      Report decimal places
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={6}
+                                        value={pr.decimals}
+                                        onChange={(e) => {
+                                          const next = [...editorModal.parameters];
+                                          next[idx] = { ...pr, decimals: Number(e.target.value) || 0 };
+                                          setEditorModal({ ...editorModal, parameters: next });
+                                        }}
+                                      />
+                                    </label>
+                                    <label style={{ fontSize: 12 }}>
+                                      Choice results, separated by |
+                                      <input
+                                        value={pr.dropdown_options}
+                                        onChange={(e) => {
+                                          const next = [...editorModal.parameters];
+                                          next[idx] = { ...pr, dropdown_options: e.target.value };
+                                          setEditorModal({ ...editorModal, parameters: next });
+                                        }}
+                                        placeholder="Positive | Negative | Weakly Positive"
+                                      />
+                                    </label>
+                                    <label style={{ fontSize: 12 }}>
+                                      Formula calculation (optional)
+                                      <input
+                                        value={pr.formula_expression}
+                                        onChange={(e) => {
+                                          const next = [...editorModal.parameters];
+                                          next[idx] = { ...pr, formula_expression: e.target.value };
+                                          setEditorModal({ ...editorModal, parameters: next });
+                                        }}
+                                        placeholder="e.g. Cholesterol - HDL - (Triglycerides / 5)"
+                                      />
+                                    </label>
+                                    <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 8, paddingTop: 16 }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={pr.required_before_verify}
+                                        onChange={(e) => {
+                                          const next = [...editorModal.parameters];
+                                          next[idx] = { ...pr, required_before_verify: e.target.checked };
+                                          setEditorModal({ ...editorModal, parameters: next });
+                                        }}
+                                      />
+                                      Result is required before verification
+                                    </label>
+                                  </div>
+                                  <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
+                                    <label style={{ fontSize: 12 }}>
+                                      Default parameter note
+                                      <textarea
+                                        rows={2}
+                                        value={pr.default_note}
+                                        onChange={(e) => {
+                                          const next = [...editorModal.parameters];
+                                          next[idx] = { ...pr, default_note: e.target.value };
+                                          setEditorModal({ ...editorModal, parameters: next });
+                                        }}
+                                      />
+                                    </label>
+                                    <label style={{ fontSize: 12 }}>
+                                      Default parameter interpretation
+                                      <textarea
+                                        rows={2}
+                                        value={pr.default_interpretation}
+                                        onChange={(e) => {
+                                          const next = [...editorModal.parameters];
+                                          next[idx] = { ...pr, default_interpretation: e.target.value };
+                                          setEditorModal({ ...editorModal, parameters: next });
+                                        }}
+                                      />
+                                    </label>
+                                  </div>
+                                  <div style={{ background: 'var(--surface)', padding: 10, borderRadius: 8, border: '1px solid var(--border)' }}>
+                                    <div className="between" style={{ marginBottom: 8 }}>
+                                      <div>
+                                        <strong style={{ fontSize: 12.5 }}>Age / sex reference rules</strong>
+                                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                                          Matching sex-specific rules take precedence over Any-sex rules. Overlapping intervals for the same sex are rejected.
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        className="small primary"
+                                        onClick={() => {
+                                          const next = [...editorModal.parameters];
+                                          next[idx] = {
+                                            ...pr,
+                                            ranges: [...pr.ranges, { sex: 'Any', age_from: 0, age_to: 120, normal_low: '', normal_high: '', critical_low: '', critical_high: '' }],
+                                          };
+                                          setEditorModal({ ...editorModal, parameters: next });
+                                        }}
+                                      >
+                                        + Add reference rule
+                                      </button>
+                                    </div>
+                                    <table>
+                                      <thead>
+                                        <tr>
+                                          <th style={{ width: 105 }}>Sex</th>
+                                          <th style={{ width: 150 }}>Age From / To (Years)</th>
+                                          <th>Reference Low / High</th>
+                                          <th>Critical ≤ / ≥</th>
+                                          <th style={{ width: 70 }}>Action</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {pr.ranges.map((rr, rIdx) => (
+                                          <tr key={rIdx}>
+                                            <td>
+                                              <select
+                                                value={rr.sex}
+                                                onChange={(e) => {
+                                                  const next = [...editorModal.parameters];
+                                                  const nRanges = [...pr.ranges];
+                                                  nRanges[rIdx] = { ...rr, sex: e.target.value };
+                                                  next[idx] = { ...pr, ranges: nRanges };
+                                                  setEditorModal({ ...editorModal, parameters: next });
+                                                }}
+                                                style={{ width: '100%' }}
+                                              >
+                                                <option value="Any">Any</option>
+                                                <option value="Male">Male</option>
+                                                <option value="Female">Female</option>
+                                                <option value="Other">Other</option>
+                                              </select>
+                                            </td>
+                                            <td>
+                                              <div style={{ display: 'flex', gap: 4 }}>
+                                                <input
+                                                  type="number"
+                                                  min={0}
+                                                  value={rr.age_from}
+                                                  onChange={(e) => {
+                                                    const next = [...editorModal.parameters];
+                                                    const nRanges = [...pr.ranges];
+                                                    nRanges[rIdx] = { ...rr, age_from: Number(e.target.value) || 0 };
+                                                    next[idx] = { ...pr, ranges: nRanges };
+                                                    setEditorModal({ ...editorModal, parameters: next });
+                                                  }}
+                                                  style={{ width: '50%' }}
+                                                />
+                                                <input
+                                                  type="number"
+                                                  min={0}
+                                                  value={rr.age_to}
+                                                  onChange={(e) => {
+                                                    const next = [...editorModal.parameters];
+                                                    const nRanges = [...pr.ranges];
+                                                    nRanges[rIdx] = { ...rr, age_to: Number(e.target.value) || 120 };
+                                                    next[idx] = { ...pr, ranges: nRanges };
+                                                    setEditorModal({ ...editorModal, parameters: next });
+                                                  }}
+                                                  style={{ width: '50%' }}
+                                                />
+                                              </div>
+                                            </td>
+                                            <td>
+                                              <div style={{ display: 'flex', gap: 4 }}>
+                                                <input
+                                                  type="number"
+                                                  step="any"
+                                                  placeholder="Low"
+                                                  value={rr.normal_low}
+                                                  onChange={(e) => {
+                                                    const next = [...editorModal.parameters];
+                                                    const nRanges = [...pr.ranges];
+                                                    nRanges[rIdx] = { ...rr, normal_low: e.target.value };
+                                                    next[idx] = { ...pr, ranges: nRanges };
+                                                    setEditorModal({ ...editorModal, parameters: next });
+                                                  }}
+                                                  style={{ width: '50%' }}
+                                                />
+                                                <input
+                                                  type="number"
+                                                  step="any"
+                                                  placeholder="High"
+                                                  value={rr.normal_high}
+                                                  onChange={(e) => {
+                                                    const next = [...editorModal.parameters];
+                                                    const nRanges = [...pr.ranges];
+                                                    nRanges[rIdx] = { ...rr, normal_high: e.target.value };
+                                                    next[idx] = { ...pr, ranges: nRanges };
+                                                    setEditorModal({ ...editorModal, parameters: next });
+                                                  }}
+                                                  style={{ width: '50%' }}
+                                                />
+                                              </div>
+                                            </td>
+                                            <td>
+                                              <div style={{ display: 'flex', gap: 4 }}>
+                                                <input
+                                                  type="number"
+                                                  step="any"
+                                                  placeholder="≤"
+                                                  value={rr.critical_low}
+                                                  onChange={(e) => {
+                                                    const next = [...editorModal.parameters];
+                                                    const nRanges = [...pr.ranges];
+                                                    nRanges[rIdx] = { ...rr, critical_low: e.target.value };
+                                                    next[idx] = { ...pr, ranges: nRanges };
+                                                    setEditorModal({ ...editorModal, parameters: next });
+                                                  }}
+                                                  style={{ width: '50%' }}
+                                                />
+                                                <input
+                                                  type="number"
+                                                  step="any"
+                                                  placeholder="≥"
+                                                  value={rr.critical_high}
+                                                  onChange={(e) => {
+                                                    const next = [...editorModal.parameters];
+                                                    const nRanges = [...pr.ranges];
+                                                    nRanges[rIdx] = { ...rr, critical_high: e.target.value };
+                                                    next[idx] = { ...pr, ranges: nRanges };
+                                                    setEditorModal({ ...editorModal, parameters: next });
+                                                  }}
+                                                  style={{ width: '50%' }}
+                                                />
+                                              </div>
+                                            </td>
+                                            <td>
+                                              <button
+                                                type="button"
+                                                className="small danger"
+                                                disabled={pr.ranges.length <= 1}
+                                                onClick={() => {
+                                                  const next = [...editorModal.parameters];
+                                                  next[idx] = { ...pr, ranges: pr.ranges.filter((_, i) => i !== rIdx) };
+                                                  setEditorModal({ ...editorModal, parameters: next });
+                                                }}
+                                              >
+                                                Remove
+                                              </button>
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               </div>
             )}
 
-            <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+            {editorModal.tab === 'interpretations' && (
+              <div>
+                <div className="between" style={{ marginBottom: 12 }}>
+                  <div>
+                    <strong style={{ fontSize: 13 }}>Reusable test &amp; parameter interpretation text</strong>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      Insert approved text into a worksheet for the whole test or specific parameter.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="small primary"
+                    onClick={() =>
+                      setEditorModal({
+                        ...editorModal,
+                        interpretations: [
+                          ...editorModal.interpretations,
+                          { title: '', parameter_name: '', condition_type: 'manual', text: '' },
+                        ],
+                      })
+                    }
+                  >
+                    + Add interpretation
+                  </button>
+                </div>
+                {editorModal.interpretations.length === 0 ? (
+                  <div style={{ padding: 18, textAlign: 'center', color: 'var(--muted)', background: 'var(--surface2)', borderRadius: 8 }}>
+                    No interpretations added yet. Click &ldquo;+ Add interpretation&rdquo; to add test or parameter-specific notes.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {editorModal.interpretations.map((it, iIdx) => (
+                      <div key={iIdx} style={{ padding: 12, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface2)' }}>
+                        <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr auto', gap: 8, marginBottom: 8, alignItems: 'end' }}>
+                          <label style={{ fontSize: 12 }}>
+                            Title
+                            <input
+                              value={it.title}
+                              onChange={(e) => {
+                                const next = [...editorModal.interpretations];
+                                next[iIdx] = { ...it, title: e.target.value };
+                                setEditorModal({ ...editorModal, interpretations: next });
+                              }}
+                              placeholder="e.g. Elevated Dyslipidemia"
+                            />
+                          </label>
+                          <label style={{ fontSize: 12 }}>
+                            Parameter Scope
+                            <select
+                              value={it.parameter_name}
+                              onChange={(e) => {
+                                const next = [...editorModal.interpretations];
+                                next[iIdx] = { ...it, parameter_name: e.target.value };
+                                setEditorModal({ ...editorModal, interpretations: next });
+                              }}
+                            >
+                              <option value="">Whole Test (General)</option>
+                              {editorModal.parameters.filter((p) => p.name.trim()).map((p, pi) => (
+                                <option key={pi} value={p.name}>{p.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label style={{ fontSize: 12 }}>
+                            Suggested use
+                            <select
+                              value={it.condition_type}
+                              onChange={(e) => {
+                                const next = [...editorModal.interpretations];
+                                next[iIdx] = { ...it, condition_type: e.target.value };
+                                setEditorModal({ ...editorModal, interpretations: next });
+                              }}
+                            >
+                              <option value="manual">Manual selection</option>
+                              <option value="always">General note</option>
+                              <option value="high">High result</option>
+                              <option value="low">Low result</option>
+                              <option value="critical">Critical result</option>
+                            </select>
+                          </label>
+                          <button
+                            type="button"
+                            className="small danger"
+                            onClick={() =>
+                              setEditorModal({
+                                ...editorModal,
+                                interpretations: editorModal.interpretations.filter((_, i) => i !== iIdx),
+                              })
+                            }
+                          >
+                            Remove interpretation
+                          </button>
+                        </div>
+                        <label style={{ fontSize: 12 }}>
+                          Interpretation text *
+                          <textarea
+                            rows={2}
+                            value={it.text}
+                            onChange={(e) => {
+                              const next = [...editorModal.interpretations];
+                              next[iIdx] = { ...it, text: e.target.value };
+                              setEditorModal({ ...editorModal, interpretations: next });
+                            }}
+                            placeholder="Enter clinical interpretation text..."
+                            style={{ width: '100%' }}
+                          />
+                        </label>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
               <button type="button" onClick={() => setEditorModal(null)}>Cancel</button>
               <button
                 type="button"
@@ -1274,17 +1671,27 @@ export const MSDSModule: React.FC = () => {
                       .filter((p) => p.name.trim())
                       .map((p) => ({
                         parameter_id: p.parameter_id,
+                        code: p.code.trim(),
                         name: p.name.trim(),
+                        group_header: p.group_header.trim(),
+                        method: p.method.trim(),
                         unit: p.unit.trim(),
                         result_type: p.result_type,
                         decimals: p.decimals,
-                        sex: p.sex,
-                        age_from: p.age_from,
-                        age_to: p.age_to,
-                        normal_low: p.normal_low !== '' ? Number(p.normal_low) : null,
-                        normal_high: p.normal_high !== '' ? Number(p.normal_high) : null,
-                        critical_low: p.critical_low !== '' ? Number(p.critical_low) : null,
-                        critical_high: p.critical_high !== '' ? Number(p.critical_high) : null,
+                        required_before_verify: p.required_before_verify,
+                        dropdown_options: p.dropdown_options.trim(),
+                        formula_expression: p.formula_expression.trim(),
+                        default_note: p.default_note.trim(),
+                        default_interpretation: p.default_interpretation.trim(),
+                        ranges: p.ranges.map((rr) => ({
+                          sex: rr.sex === 'Any' ? 'All' : rr.sex,
+                          age_from: rr.age_from,
+                          age_to: rr.age_to,
+                          normal_low: rr.normal_low !== '' ? Number(rr.normal_low) : null,
+                          normal_high: rr.normal_high !== '' ? Number(rr.normal_high) : null,
+                          critical_low: rr.critical_low !== '' ? Number(rr.critical_low) : null,
+                          critical_high: rr.critical_high !== '' ? Number(rr.critical_high) : null,
+                        })),
                       }));
                     const body = {
                       code: editorModal.code.trim().toUpperCase(),
@@ -1295,8 +1702,17 @@ export const MSDSModule: React.FC = () => {
                       method: editorModal.method.trim(),
                       tat_hours: Math.max(0, Number(editorModal.tat_hours) || 6),
                       base_rate: Math.max(0, Number(editorModal.base_rate) || 0),
+                      report_template: editorModal.report_template,
                       is_active: editorModal.is_active,
                       parameters: paramsPayload,
+                      interpretations: editorModal.interpretations
+                        .filter((it) => it.text.trim())
+                        .map((it) => ({
+                          title: it.title.trim(),
+                          parameter_name: it.parameter_name || null,
+                          condition_type: it.condition_type,
+                          text: it.text.trim(),
+                        })),
                     };
                     if (editorModal.mode === 'create') {
                       await apiFetch('/msds/tests', { method: 'POST', body: JSON.stringify(body) });
@@ -1305,20 +1721,6 @@ export const MSDSModule: React.FC = () => {
                       await apiFetch(`/msds/tests/${editorModal.id}`, { method: 'PUT', body: JSON.stringify(body) });
                       showToast(`Test '${body.code}' updated`);
                     }
-                    // Persist parameter formulas & autocomplete options
-                    try {
-                      const fm = JSON.parse(localStorage.getItem('param_formulas') || '{}');
-                      const om = JSON.parse(localStorage.getItem('param_options_map') || '{}');
-                      editorModal.parameters.forEach((p) => {
-                        if (!p.name.trim()) return;
-                        const fk = `${body.code}::${p.name.trim()}`.toLowerCase();
-                        if (p.formula?.trim()) fm[fk] = p.formula.trim();
-                        else delete fm[fk];
-                        if (p.options_csv?.trim()) om[p.name.trim().toLowerCase()] = p.options_csv.trim();
-                      });
-                      localStorage.setItem('param_formulas', JSON.stringify(fm));
-                      localStorage.setItem('param_options_map', JSON.stringify(om));
-                    } catch {}
                     setEditorModal(null);
                     loadTests();
                   } catch (err: any) {
@@ -1326,7 +1728,7 @@ export const MSDSModule: React.FC = () => {
                   }
                 }}
               >
-                Save Test Definition
+                Save test definition
               </button>
             </div>
           </div>
@@ -1342,13 +1744,13 @@ export const MSDSModule: React.FC = () => {
               <button type="button" className="small" onClick={() => setPasteModal(null)}>Close</button>
             </div>
             <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
-              Paste tab-separated rows from Excel: <code>Name [Tab] Unit [Tab] NormLow [Tab] NormHigh [Tab] CritLow [Tab] CritHigh</code>
+              Paste tab-separated rows from Excel: <code>Code [Tab] Name [Tab] Unit [Tab] RefLow [Tab] RefHigh [Tab] CritLow [Tab] CritHigh</code> (or omit Code).
             </div>
             <textarea
               rows={7}
               value={pasteModal.text}
               onChange={(e) => setPasteModal({ text: e.target.value })}
-              placeholder={"Hemoglobin\tg/dL\t12\t17\t7\t20\nWBC Count\t/cmm\t4000\t11000\t2000\t30000"}
+              placeholder={"P01\tHemoglobin\tg/dL\t12\t17\t7\t20\nP02\tWBC Count\t/cmm\t4000\t11000\t2000\t30000"}
               style={{ width: '100%', fontFamily: 'monospace', fontSize: 12 }}
             />
             <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
@@ -1358,20 +1760,34 @@ export const MSDSModule: React.FC = () => {
                 className="primary"
                 onClick={() => {
                   const lines = pasteModal.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-                  const parsed = lines.map((line) => {
+                  const baseIdx = editorModal.parameters.length;
+                  const parsed = lines.map((line, i) => {
                     const cols = line.split('\t');
+                    const hasCode = cols.length >= 7 || /^P\d+$/i.test((cols[0] || '').trim());
+                    const code = hasCode ? (cols[0] || '').trim().toUpperCase() : `P${String(baseIdx + i + 1).padStart(2, '0')}`;
+                    const offset = hasCode ? 1 : 0;
                     return {
-                      name: (cols[0] || '').trim(),
-                      unit: (cols[1] || '').trim(),
+                      code,
+                      name: (cols[offset] || '').trim(),
+                      group_header: '',
+                      method: '',
+                      unit: (cols[offset + 1] || '').trim(),
                       result_type: 'numeric',
                       decimals: 2,
-                      sex: 'All',
-                      age_from: 0,
-                      age_to: 120,
-                      normal_low: (cols[2] || '').trim(),
-                      normal_high: (cols[3] || '').trim(),
-                      critical_low: (cols[4] || '').trim(),
-                      critical_high: (cols[5] || '').trim(),
+                      required_before_verify: true,
+                      dropdown_options: '',
+                      formula_expression: '',
+                      default_note: '',
+                      default_interpretation: '',
+                      ranges: [{
+                        sex: 'Any',
+                        age_from: 0,
+                        age_to: 120,
+                        normal_low: (cols[offset + 2] || '').trim(),
+                        normal_high: (cols[offset + 3] || '').trim(),
+                        critical_low: (cols[offset + 4] || '').trim(),
+                        critical_high: (cols[offset + 5] || '').trim(),
+                      }],
                     };
                   }).filter((r) => r.name);
                   setEditorModal({ ...editorModal, parameters: [...editorModal.parameters, ...parsed] });

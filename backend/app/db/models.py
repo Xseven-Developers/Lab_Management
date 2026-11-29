@@ -193,6 +193,7 @@ class Test(Base):
     unit = Column(String(40), nullable=True)
     tat_hours = Column(Integer, nullable=False, default=6)
     base_rate = Column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
+    report_template = Column(String(80), nullable=False, default="Standard laboratory A4")
     allow_adhoc_parameter = Column(Boolean, default=True, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -205,12 +206,18 @@ class Parameter(Base):
     __tablename__ = "parameters"
     id = Column(Integer, primary_key=True, index=True)
     lab_id = Column(Integer, ForeignKey("laboratories.id", ondelete="CASCADE"), nullable=False)
+    code = Column(String(40), nullable=True)
     name = Column(String(150), nullable=False)
+    group_header = Column(String(120), nullable=True)
+    method = Column(String(120), nullable=True)
     unit = Column(String(40), nullable=True)
     decimals = Column(Integer, nullable=False, default=2)
     result_type = Column(String(40), nullable=False, default="numeric")
+    required_before_verify = Column(Boolean, default=True, nullable=False)
     dropdown_options = Column(Text, nullable=True)
     formula_expression = Column(Text, nullable=True)
+    default_note = Column(Text, nullable=True)
+    default_interpretation = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
 
 

@@ -998,12 +998,25 @@ export const ResultsModule: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {rt.parameters.map((p: any) => {
+                      {rt.parameters.map((p: any, pIdx: number) => {
                         const key = `${rt.registration_test_id}_${p.parameter_id}`;
                         const liveFlag = computeLiveFlag(p, values[key] ?? '') ?? p.flag;
+                        const prevHeader = pIdx > 0 ? rt.parameters[pIdx - 1]?.group_header : '';
+                        const showHeader = Boolean(p.group_header && p.group_header !== prevHeader);
                         return (
-                          <tr key={p.parameter_id}>
-                            <td><strong>{p.name}</strong></td>
+                          <React.Fragment key={p.parameter_id}>
+                          {showHeader && (
+                            <tr>
+                              <td colSpan={6} style={{ background: 'var(--surface2)', fontSize: 11.5, fontWeight: 700, color: 'var(--accent)', padding: '6px 10px' }}>
+                                {p.group_header}
+                              </td>
+                            </tr>
+                          )}
+                          <tr>
+                            <td>
+                              <strong>{p.name}</strong>
+                              {p.method && <div style={{ fontSize: 11, color: 'var(--muted)' }}>Method: {p.method}</div>}
+                            </td>
                             <td>
                               {/* Plain typing box — no spinner arrows, scroll never changes value, Enter advances to next input */}
                               <input
@@ -1028,7 +1041,7 @@ export const ResultsModule: React.FC = () => {
                                 }}
                                 onChange={(e) => {
                                   const nextVals: Record<string, string> = { ...values, [key]: e.target.value };
-                                  // Auto-evaluate any configured formula parameters on this test
+                                  // Auto-evaluate DB or local formula expressions across this test's parameters
                                   try {
                                     const formulas: Record<string, string> = JSON.parse(localStorage.getItem('param_formulas') || '{}');
                                     const byName: Record<string, number> = {};
@@ -1039,7 +1052,7 @@ export const ResultsModule: React.FC = () => {
                                     });
                                     rt.parameters.forEach((pp: any) => {
                                       const fKey = `${rt.test_code}::${pp.name}`.toLowerCase();
-                                      const expr = formulas[fKey];
+                                      const expr = (pp.formula_expression || formulas[fKey] || '').trim();
                                       if (!expr) return;
                                       let evalExpr = expr;
                                       Object.entries(byName).forEach(([pn, val]) => {
@@ -1062,10 +1075,13 @@ export const ResultsModule: React.FC = () => {
                               <datalist id={`dl-${p.parameter_id}`}>
                                 {(() => {
                                   let customOpts: string[] = [];
+                                  if (p.dropdown_options) {
+                                    customOpts = String(p.dropdown_options).split(/[|,]/).map((s: string) => s.trim()).filter(Boolean);
+                                  }
                                   try {
                                     const map = JSON.parse(localStorage.getItem('param_options_map') || '{}');
                                     const raw = map[p.name.toLowerCase()] || '';
-                                    if (raw) customOpts = raw.split(',').map((s: string) => s.trim()).filter(Boolean);
+                                    if (raw) customOpts = [...customOpts, ...raw.split(/[|,]/).map((s: string) => s.trim()).filter(Boolean)];
                                   } catch {}
                                   const defaults = p.result_type === 'blood_group'
                                     ? ['A Positive', 'A Negative', 'B Positive', 'B Negative', 'O Positive', 'O Negative', 'AB Positive', 'AB Negative']
@@ -1091,6 +1107,7 @@ export const ResultsModule: React.FC = () => {
                               </button>
                             </td>
                           </tr>
+                          </React.Fragment>
                         );
                       })}
                     </tbody>

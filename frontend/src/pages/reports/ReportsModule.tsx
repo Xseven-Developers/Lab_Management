@@ -76,6 +76,9 @@ export const ReportsModule: React.FC = () => {
   const [format, setFormat] = useState<'A4' | 'Half' | 'Thermal'>('A4');
   const [logos, setLogos] = useState<Record<string, string>>({});
   const [pathologist, setPathologist] = useState('Dr. Sana Tariq, MBBS, MPhil (Pathology)');
+  const [footerDoctors, setFooterDoctors] = useState<{ name: string; designation: string; qualification: string; color: string; lineColor: string; sigSlot: string }[]>([
+    { name: 'Dr. Sana Tariq', designation: 'Consultant Pathologist', qualification: 'MBBS, MPhil (Pathology)', color: '#111827', lineColor: '#334155', sigSlot: 'footer_doc_0' },
+  ]);
   const [disclaimer, setDisclaimer] = useState('This is a computer-generated report.');
   const [description, setDescription] = useState('Full header (Lab + PHC logos), ranges & remarks');
   const [toggles, setToggles] = useState<ElementToggles>(DEFAULT_TOGGLES);
@@ -119,6 +122,11 @@ export const ReportsModule: React.FC = () => {
       const cfg = JSON.parse(t.config_json || '{}');
       setLogos(cfg.logos || {});
       setPathologist(cfg.pathologist || 'Dr. Sana Tariq, MBBS, MPhil (Pathology)');
+      setFooterDoctors(
+        Array.isArray(cfg.footerDoctors) && cfg.footerDoctors.length > 0
+          ? cfg.footerDoctors
+          : [{ name: cfg.pathologist || 'Dr. Sana Tariq', designation: 'Consultant Pathologist', qualification: 'MBBS, MPhil (Pathology)', color: '#111827', lineColor: '#334155', sigSlot: 'footer_doc_0' }]
+      );
       setDisclaimer(cfg.disclaimer || 'This is a computer-generated report.');
       setDescription(cfg.description || t.description || 'Custom report template');
       setToggles({
@@ -294,7 +302,7 @@ export const ReportsModule: React.FC = () => {
 
         {viewReport && (
           <div className="modal-backdrop" onClick={() => setViewReport(null)}>
-            <div className="modal" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-card" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
               <div className="between" style={{ marginBottom: 12 }}>
                 <h3 style={{ margin: 0 }}>Online Report — {viewReport.report_number}</h3>
                 <button type="button" className="small" onClick={() => setViewReport(null)}>×</button>
@@ -424,7 +432,13 @@ export const ReportsModule: React.FC = () => {
           <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
             <div>
               <label style={{ fontSize: 11, color: 'var(--muted)', display: 'block' }}>Role</label>
-              <select value={expRole} onChange={(e) => setExpRole(e.target.value)}>
+              <select
+                value={expRole}
+                onChange={(e) => {
+                  setExpRole(e.target.value);
+                  setExpEmployee('');
+                }}
+              >
                 <option value="">All roles</option>
                 <option value="Super Admin">Lab Super Admin</option>
                 <option value="Receptionist">Receptionist</option>
@@ -438,9 +452,13 @@ export const ReportsModule: React.FC = () => {
               <label style={{ fontSize: 11, color: 'var(--muted)', display: 'block' }}>Employee / User</label>
               <select value={expEmployee} onChange={(e) => setExpEmployee(e.target.value)}>
                 <option value="">All employees</option>
-                {uniqueEmployees.map((u: any) => (
-                  <option key={u} value={u}>{u}</option>
-                ))}
+                {auditLogs
+                  .filter((a) => !expRole || a.role_name === expRole)
+                  .map((a) => a.username)
+                  .filter((v, i, arr) => v && arr.indexOf(v) === i)
+                  .map((u: any) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
               </select>
             </div>
             <div>
@@ -461,11 +479,19 @@ export const ReportsModule: React.FC = () => {
                 ))}
               </select>
             </div>
-            <div style={{ alignSelf: 'flex-end' }}>
+            <div className="row" style={{ alignSelf: 'flex-end', gap: 6 }}>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => showToast(`Filtered ${filteredLogs.length} activity record(s)`)}
+              >
+                Apply
+              </button>
               <button
                 type="button"
                 onClick={() => {
                   setExpRole('');
+                  setExpEmployee('');
                   setExpPatient('');
                   setExpDevice('');
                 }}
@@ -556,6 +582,7 @@ export const ReportsModule: React.FC = () => {
     JSON.stringify({
       logos,
       pathologist,
+      footerDoctors,
       disclaimer,
       description,
       ...toggles,
@@ -978,12 +1005,122 @@ export const ReportsModule: React.FC = () => {
           </div>
 
           <div style={{ marginBottom: 10 }}>
-            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Footer Doctor Name</label>
-            <input value={pathologist} onChange={(e) => setPathologist(e.target.value)} style={{ width: '100%' }} />
-          </div>
-          <div style={{ marginBottom: 14 }}>
             <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Footer Disclaimer</label>
             <input value={disclaimer} onChange={(e) => setDisclaimer(e.target.value)} style={{ width: '100%' }} />
+          </div>
+
+          {/* Whole Footer Image Upload */}
+          <div style={{ marginBottom: 12, padding: 10, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface2)' }}>
+            <div className="between" style={{ marginBottom: 6 }}>
+              <strong style={{ fontSize: 12 }}>Whole Footer Image / Banner (Optional)</strong>
+              <div className="row" style={{ gap: 6 }}>
+                {logos.footer_banner && (
+                  <button
+                    type="button"
+                    className="small danger"
+                    onClick={() => setLogos((p) => { const n = { ...p }; delete n.footer_banner; return n; })}
+                  >
+                    Remove
+                  </button>
+                )}
+                <label className="small primary" style={{ cursor: 'pointer', padding: '4px 10px', borderRadius: 6, background: '#1d4ed8', color: '#fff', fontSize: 11, fontWeight: 600 }}>
+                  {logos.footer_banner ? 'Replace Footer Image' : '+ Upload Footer Image'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        try { await handleUploadLogo('footer_banner', f); } catch (err: any) { showToast(err.message); }
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+            {logos.footer_banner && (
+              <img src={logos.footer_banner} alt="Footer Banner" style={{ maxWidth: '100%', maxHeight: 56, objectFit: 'contain' }} />
+            )}
+          </div>
+
+          {/* Footer Signatory Doctors (up to 7) */}
+          <div style={{ marginBottom: 14, padding: 10, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface2)' }}>
+            <div className="between" style={{ marginBottom: 8 }}>
+              <strong style={{ fontSize: 12.5 }}>Footer Signatory Doctors ({footerDoctors.length}/7)</strong>
+              <button
+                type="button"
+                className="small primary"
+                disabled={footerDoctors.length >= 7}
+                onClick={() =>
+                  setFooterDoctors([
+                    ...footerDoctors,
+                    { name: '', designation: 'Pathologist', qualification: 'MBBS, MPhil', color: '#111827', lineColor: '#334155', sigSlot: `footer_doc_${footerDoctors.length}` },
+                  ])
+                }
+              >
+                + Add Doctor
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {footerDoctors.map((doc, dIdx) => (
+                <div key={dIdx} style={{ padding: 8, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6 }}>
+                  <div className="grid2" style={{ gap: 6, marginBottom: 6 }}>
+                    <input
+                      placeholder="Doctor Name *"
+                      value={doc.name}
+                      onChange={(e) => setFooterDoctors(footerDoctors.map((d, i) => (i === dIdx ? { ...d, name: e.target.value } : d)))}
+                    />
+                    <input
+                      placeholder="Designation (e.g. Consultant Pathologist)"
+                      value={doc.designation}
+                      onChange={(e) => setFooterDoctors(footerDoctors.map((d, i) => (i === dIdx ? { ...d, designation: e.target.value } : d)))}
+                    />
+                    <input
+                      placeholder="Qualification (e.g. MBBS, FCPS)"
+                      value={doc.qualification}
+                      onChange={(e) => setFooterDoctors(footerDoctors.map((d, i) => (i === dIdx ? { ...d, qualification: e.target.value } : d)))}
+                    />
+                    <div className="row" style={{ gap: 6, fontSize: 11 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        Text
+                        <input type="color" value={doc.color} onChange={(e) => setFooterDoctors(footerDoctors.map((d, i) => (i === dIdx ? { ...d, color: e.target.value } : d)))} style={{ width: 28, height: 24, padding: 1 }} />
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        Line
+                        <input type="color" value={doc.lineColor} onChange={(e) => setFooterDoctors(footerDoctors.map((d, i) => (i === dIdx ? { ...d, lineColor: e.target.value } : d)))} style={{ width: 28, height: 24, padding: 1 }} />
+                      </label>
+                    </div>
+                  </div>
+                  <div className="between" style={{ gap: 6 }}>
+                    <label className="small" style={{ cursor: 'pointer', fontSize: 11, color: 'var(--accent)' }}>
+                      {logos[doc.sigSlot] ? 'Replace Signature' : '+ Signature Image'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (f) {
+                            try { await handleUploadLogo(doc.sigSlot, f); } catch (err: any) { showToast(err.message); }
+                          }
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="small danger"
+                      disabled={footerDoctors.length <= 1}
+                      onClick={() => setFooterDoctors(footerDoctors.filter((_, i) => i !== dIdx))}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="row" style={{ gap: 8 }}>
@@ -1094,18 +1231,36 @@ export const ReportsModule: React.FC = () => {
             {(toggles.showFooter || toggles.showDoctorSig || toggles.showApprovedTime || toggles.showPrintTime) && (
               <div>
                 <hr style={{ border: 'none', borderTop: '1px solid #cbd5e1', margin: '10px 0' }} />
-                <div style={{ fontSize: 11, color: '#334155', marginBottom: 6, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                <div style={{ fontSize: 11, color: '#334155', marginBottom: 8, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
                   {toggles.showApprovedTime && <span><strong>Approved:</strong> 27 Nov 2026, 12:05 PM</span>}
                   {toggles.showPrintTime && <span><strong>Printed:</strong> {new Date().toLocaleString()}</span>}
                 </div>
-                <div style={{ textAlign: 'center', fontSize: 11.5, color: '#475569' }}>
-                  {toggles.showDoctorSig && pathologist && (
-                    <div>Electronically approved by <strong>{pathologist}</strong></div>
-                  )}
-                  {toggles.showFooter && disclaimer && (
-                    <div style={{ marginTop: 2 }}>City Diagnostic Lab — {disclaimer}</div>
-                  )}
-                </div>
+                {toggles.showDoctorSig && footerDoctors.length > 0 && (
+                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(footerDoctors.length, 4)}, minmax(0, 1fr))`, gap: 12, marginBottom: 10 }}>
+                    {footerDoctors.map((doc, dIdx) => (
+                      <div key={dIdx} style={{ textAlign: 'center', fontSize: 11, color: doc.color || '#111827' }}>
+                        {logos[doc.sigSlot] && (
+                          <img src={logos[doc.sigSlot]} alt={doc.name} style={{ maxHeight: 32, objectFit: 'contain', marginBottom: 4 }} />
+                        )}
+                        <div style={{ borderTop: `1.5px solid ${doc.lineColor || '#334155'}`, paddingTop: 4 }}>
+                          <div style={{ fontWeight: 700 }}>{doc.name || 'Pathologist'}</div>
+                          {doc.qualification && <div style={{ fontSize: 10 }}>{doc.qualification}</div>}
+                          {doc.designation && <div style={{ fontSize: 10, opacity: 0.85 }}>{doc.designation}</div>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {toggles.showFooter && logos.footer_banner && (
+                  <div style={{ textAlign: 'center', marginBottom: 6 }}>
+                    <img src={logos.footer_banner} alt="Footer Banner" style={{ maxWidth: '100%', maxHeight: 60, objectFit: 'contain' }} />
+                  </div>
+                )}
+                {toggles.showFooter && disclaimer && (
+                  <div style={{ textAlign: 'center', fontSize: 11, color: '#475569', marginTop: 2 }}>
+                    City Diagnostic Lab — {disclaimer}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1115,7 +1270,7 @@ export const ReportsModule: React.FC = () => {
       {/* Save Custom Template Modal */}
       {saveModalOpen && (
         <div className="modal-backdrop" onClick={() => setSaveModalOpen(false)}>
-          <div className="modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
             <div className="between" style={{ marginBottom: 12 }}>
               <h3 style={{ margin: 0 }}>Save Custom Template</h3>
               <button type="button" className="small" onClick={() => setSaveModalOpen(false)}>×</button>
@@ -1194,7 +1349,7 @@ export const ReportsModule: React.FC = () => {
       {/* Edit Template Modal */}
       {editModalOpen && selectedTpl && (
         <div className="modal-backdrop" onClick={() => setEditModalOpen(false)}>
-          <div className="modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
             <div className="between" style={{ marginBottom: 12 }}>
               <h3 style={{ margin: 0 }}>Edit Template — {selectedTpl.name}</h3>
               <button type="button" className="small" onClick={() => setEditModalOpen(false)}>×</button>
@@ -1280,7 +1435,7 @@ export const ReportsModule: React.FC = () => {
       {/* Delete Template Modal */}
       {deleteModalOpen && selectedTpl && (
         <div className="modal-backdrop" onClick={() => setDeleteModalOpen(false)}>
-          <div className="modal" style={{ maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
             <h3 style={{ margin: '0 0 8px' }}>Delete template {selectedTpl.name}?</h3>
             <p style={{ fontSize: 13, color: 'var(--muted)', margin: '0 0 14px' }}>
               This will remove the saved template configuration.

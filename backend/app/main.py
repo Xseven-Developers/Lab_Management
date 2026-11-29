@@ -40,6 +40,13 @@ def on_startup():
         for stmt in (
             "ALTER TABLE rates ADD COLUMN cc_share_pct NUMERIC(5,2)",
             "ALTER TABLE rates ADD COLUMN discount_beared_by VARCHAR(40)",
+            "ALTER TABLE tests ADD COLUMN report_template VARCHAR(80) DEFAULT 'Standard laboratory A4'",
+            "ALTER TABLE parameters ADD COLUMN code VARCHAR(40)",
+            "ALTER TABLE parameters ADD COLUMN group_header VARCHAR(120)",
+            "ALTER TABLE parameters ADD COLUMN method VARCHAR(120)",
+            "ALTER TABLE parameters ADD COLUMN required_before_verify BOOLEAN DEFAULT 1",
+            "ALTER TABLE parameters ADD COLUMN default_note TEXT",
+            "ALTER TABLE parameters ADD COLUMN default_interpretation TEXT",
         ):
             try:
                 conn.execute(text(stmt))
