@@ -17,6 +17,15 @@ export const PatientModule: React.FC = () => {
   const [selectedPatient, setSelectedPatient] = useState<any>(null);
   const [patientDetail, setPatientDetail] = useState<any>(null);
   const [docSearch, setDocSearch] = useState('');
+  const [docModal, setDocModal] = useState<{ mode: 'add' | 'edit'; id?: number; name: string; specialization: string; clinic: string; contact: string; share_pct: string } | null>(null);
+  const [deleteDocModal, setDeleteDocModal] = useState<{ id: number; name: string } | null>(null);
+  const [editPatientModal, setEditPatientModal] = useState<{
+    id: number; name: string; father_name: string; mobile: string; age_years: string;
+    gender: string; cnic: string; address: string; blood_group: string; ghcc_number: string;
+    invoices?: any[];
+  } | null>(null);
+  const [deletePatientModal, setDeletePatientModal] = useState<{ id: number; name: string; mr_number: string; error?: string } | null>(null);
+  const [rejectSampleModal, setRejectSampleModal] = useState<{ sampleId: number; reason: string } | null>(null);
 
   const openPatientProfile = async (p: any) => {
     setSelectedPatient(p);
@@ -89,20 +98,7 @@ export const PatientModule: React.FC = () => {
           <button
             type="button"
             className="primary"
-            onClick={async () => {
-              const name = prompt('Doctor Name (e.g. Dr. Kamran Ali):');
-              if (!name) return;
-              const specialization = prompt('Specialization (e.g. Medicine):', 'General Physician') || '';
-              const clinic = prompt('Clinic / Hospital:', '') || '';
-              const contact = prompt('Contact / Phone:', '') || '';
-              const share_pct = Number(prompt('Share %:', '10') || '10');
-              await apiFetch('/doctors', {
-                method: 'POST',
-                body: JSON.stringify({ name, specialization, clinic, contact, share_pct }),
-              });
-              showToast(`Doctor '${name}' added`);
-              loadDoctors();
-            }}
+            onClick={() => setDocModal({ mode: 'add', name: '', specialization: 'General Physician', clinic: '', contact: '', share_pct: '10' })}
           >
             + Add Doctor
           </button>
@@ -154,30 +150,24 @@ export const PatientModule: React.FC = () => {
                       <button
                         type="button"
                         className="small"
-                        onClick={async () => {
-                          const name = prompt('Doctor Name:', d.name);
-                          if (!name) return;
-                          const specialization = prompt('Specialization:', d.specialization || '') || '';
-                          const share_pct = Number(prompt('Share %:', String(d.share_pct)) || d.share_pct);
-                          await apiFetch(`/doctors/${d.id}`, {
-                            method: 'PUT',
-                            body: JSON.stringify({ name, specialization, clinic: d.clinic, contact: d.contact, share_pct }),
-                          });
-                          showToast('Doctor updated');
-                          loadDoctors();
-                        }}
+                        onClick={() =>
+                          setDocModal({
+                            mode: 'edit',
+                            id: d.id,
+                            name: d.name || '',
+                            specialization: d.specialization || '',
+                            clinic: d.clinic || '',
+                            contact: d.contact || '',
+                            share_pct: String(d.share_pct ?? 10),
+                          })
+                        }
                       >
                         Edit
                       </button>
                       <button
                         type="button"
                         className="small danger"
-                        onClick={async () => {
-                          if (!confirm(`Delete ${d.name}?`)) return;
-                          await apiFetch(`/doctors/${d.id}`, { method: 'DELETE' });
-                          showToast('Doctor deleted');
-                          loadDoctors();
-                        }}
+                        onClick={() => setDeleteDocModal({ id: d.id, name: d.name })}
                       >
                         Delete
                       </button>
@@ -219,6 +209,98 @@ export const PatientModule: React.FC = () => {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {docModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 480 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>{docModal.mode === 'add' ? 'Add Referring Doctor' : 'Edit Doctor'}</h2>
+                <button type="button" className="small" onClick={() => setDocModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!docModal.name.trim()) return;
+                  try {
+                    const body = {
+                      name: docModal.name.trim(),
+                      specialization: docModal.specialization.trim(),
+                      clinic: docModal.clinic.trim(),
+                      contact: docModal.contact.trim(),
+                      share_pct: Math.max(0, Number(docModal.share_pct) || 0),
+                    };
+                    if (docModal.mode === 'add') {
+                      await apiFetch('/doctors', { method: 'POST', body: JSON.stringify(body) });
+                      showToast(`Doctor '${body.name}' added`);
+                    } else {
+                      await apiFetch(`/doctors/${docModal.id}`, { method: 'PUT', body: JSON.stringify(body) });
+                      showToast('Doctor updated');
+                    }
+                    setDocModal(null);
+                    loadDoctors();
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to save doctor');
+                  }
+                }}
+              >
+                <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <label style={{ gridColumn: '1 / -1' }}>
+                    Doctor Name *
+                    <input value={docModal.name} onChange={(e) => setDocModal({ ...docModal, name: e.target.value })} placeholder="Dr. Kamran Ali" required />
+                  </label>
+                  <label>
+                    Specialization
+                    <input value={docModal.specialization} onChange={(e) => setDocModal({ ...docModal, specialization: e.target.value })} placeholder="General Physician" />
+                  </label>
+                  <label>
+                    Share %
+                    <input type="number" min={0} max={100} step="0.5" value={docModal.share_pct} onChange={(e) => setDocModal({ ...docModal, share_pct: e.target.value })} />
+                  </label>
+                  <label>
+                    Clinic / Hospital
+                    <input value={docModal.clinic} onChange={(e) => setDocModal({ ...docModal, clinic: e.target.value })} />
+                  </label>
+                  <label>
+                    Contact / Phone
+                    <input value={docModal.contact} onChange={(e) => setDocModal({ ...docModal, contact: e.target.value })} />
+                  </label>
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setDocModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">{docModal.mode === 'add' ? 'Add Doctor' : 'Save Changes'}</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {deleteDocModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 420 }}>
+              <h2 style={{ marginTop: 0 }}>Confirm Delete Doctor</h2>
+              <p>Are you sure you want to delete <strong>{deleteDocModal.name}</strong>?</p>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" onClick={() => setDeleteDocModal(null)}>Cancel</button>
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={async () => {
+                    try {
+                      await apiFetch(`/doctors/${deleteDocModal.id}`, { method: 'DELETE' });
+                      showToast('Doctor deleted');
+                      setDeleteDocModal(null);
+                      loadDoctors();
+                    } catch (err: any) {
+                      showToast(err.message || 'Cannot delete doctor');
+                    }
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -308,7 +390,7 @@ export const PatientModule: React.FC = () => {
               <th>Age / Gender</th>
               <th>Mobile</th>
               <th>Doctor / Panel</th>
-              <th>Center</th>
+              <th>CC</th>
               <th>Status</th>
               <th>Actions</th>
             </tr>
@@ -344,15 +426,31 @@ export const PatientModule: React.FC = () => {
                       type="button"
                       className="small"
                       onClick={async () => {
-                        const name = prompt('Patient Name:', p.name);
-                        if (!name) return;
-                        const mobile = prompt('Mobile:', p.mobile || '') || p.mobile;
-                        await apiFetch(`/patients/${p.id}`, {
-                          method: 'PUT',
-                          body: JSON.stringify({ name, mobile }),
+                        let invs: any[] = [];
+                        try {
+                          const det = await apiFetch<any>(`/patients/${p.id}`);
+                          invs = (det.registrations || []).map((r: any) => ({
+                            lab_number: r.lab_number,
+                            invoice_id: r.invoice?.id,
+                            invoice_number: r.invoice?.invoice_number,
+                            total: r.invoice?.total ?? 0,
+                            paid: r.invoice?.paid ?? 0,
+                            balance: r.invoice?.balance ?? 0,
+                          })).filter((x: any) => x.invoice_id);
+                        } catch {}
+                        setEditPatientModal({
+                          id: p.id,
+                          name: p.name || '',
+                          father_name: p.father_name || '',
+                          mobile: p.mobile || '',
+                          age_years: String(p.age_years ?? ''),
+                          gender: p.gender || 'Male',
+                          cnic: p.cnic || '',
+                          address: p.address || '',
+                          blood_group: p.blood_group || '',
+                          ghcc_number: p.ghcc_number || '',
+                          invoices: invs,
                         });
-                        showToast('Patient updated');
-                        loadPatients();
                       }}
                     >
                       Edit
@@ -360,13 +458,7 @@ export const PatientModule: React.FC = () => {
                     <button
                       type="button"
                       className="small danger"
-                      onClick={async () => {
-                        if (!confirm(`Delete patient ${p.name}?`)) return;
-                        await apiFetch(`/patients/${p.id}`, { method: 'DELETE' });
-                        showToast('Patient deleted');
-                        if (selectedPatient?.id === p.id) setSelectedPatient(null);
-                        loadPatients();
-                      }}
+                      onClick={() => setDeletePatientModal({ id: p.id, name: p.name, mr_number: p.mr_number })}
                     >
                       Delete
                     </button>
@@ -519,17 +611,12 @@ export const PatientModule: React.FC = () => {
                   <button
                     type="button"
                     className="small danger"
-                    onClick={async () => {
-                      const smpId = patientDetail.registrations[0].samples[0].id;
-                      const reason = prompt('Reject specimen reason (e.g. Hemolyzed, Insufficient Sample):', 'Hemolyzed');
-                      if (!reason) return;
-                      await apiFetch(`/samples/${smpId}/reject`, {
-                        method: 'POST',
-                        body: JSON.stringify({ reason }),
-                      });
-                      showToast('Specimen rejected');
-                      openPatientProfile(selectedPatient);
-                    }}
+                    onClick={() =>
+                      setRejectSampleModal({
+                        sampleId: patientDetail.registrations[0].samples[0].id,
+                        reason: 'Hemolyzed',
+                      })
+                    }
                   >
                     Reject specimen
                   </button>
@@ -668,6 +755,222 @@ export const PatientModule: React.FC = () => {
               }}
               onCancel={() => setShowPopup(false)}
             />
+          </div>
+        </div>
+      )}
+
+      {editPatientModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 560 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Edit Patient</h2>
+              <button type="button" className="small" onClick={() => setEditPatientModal(null)}>Close</button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!editPatientModal.name.trim()) return;
+                try {
+                  await apiFetch(`/patients/${editPatientModal.id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                      name: editPatientModal.name.trim(),
+                      father_name: editPatientModal.father_name.trim(),
+                      mobile: editPatientModal.mobile.trim(),
+                      age_years: editPatientModal.age_years ? Number(editPatientModal.age_years) : undefined,
+                      gender: editPatientModal.gender,
+                      cnic: editPatientModal.cnic.trim(),
+                      address: editPatientModal.address.trim(),
+                      blood_group: editPatientModal.blood_group.trim(),
+                      ghcc_number: editPatientModal.ghcc_number.trim(),
+                    }),
+                  });
+                  showToast('Patient updated');
+                  setEditPatientModal(null);
+                  loadPatients();
+                  if (selectedPatient?.id === editPatientModal.id) {
+                    openPatientProfile({ ...selectedPatient, name: editPatientModal.name.trim(), mobile: editPatientModal.mobile.trim() });
+                  }
+                } catch (err: any) {
+                  showToast(err.message || 'Failed to update patient');
+                }
+              }}
+            >
+              <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <label>
+                  Patient Name *
+                  <input value={editPatientModal.name} onChange={(e) => setEditPatientModal({ ...editPatientModal, name: e.target.value })} required />
+                </label>
+                <label>
+                  Father / Husband Name
+                  <input value={editPatientModal.father_name} onChange={(e) => setEditPatientModal({ ...editPatientModal, father_name: e.target.value })} />
+                </label>
+                <label>
+                  Mobile
+                  <input value={editPatientModal.mobile} onChange={(e) => setEditPatientModal({ ...editPatientModal, mobile: e.target.value })} />
+                </label>
+                <label>
+                  Age (Years)
+                  <input type="number" min={0} max={150} value={editPatientModal.age_years} onChange={(e) => setEditPatientModal({ ...editPatientModal, age_years: e.target.value })} />
+                </label>
+                <label>
+                  Gender
+                  <select value={editPatientModal.gender} onChange={(e) => setEditPatientModal({ ...editPatientModal, gender: e.target.value })}>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </label>
+                <label>
+                  CNIC
+                  <input value={editPatientModal.cnic} onChange={(e) => setEditPatientModal({ ...editPatientModal, cnic: e.target.value })} />
+                </label>
+                <label>
+                  Blood Group
+                  <input value={editPatientModal.blood_group} onChange={(e) => setEditPatientModal({ ...editPatientModal, blood_group: e.target.value })} />
+                </label>
+                <label>
+                  GHCC Number
+                  <input value={editPatientModal.ghcc_number} onChange={(e) => setEditPatientModal({ ...editPatientModal, ghcc_number: e.target.value })} />
+                </label>
+                <label style={{ gridColumn: '1 / -1' }}>
+                  Address
+                  <input value={editPatientModal.address} onChange={(e) => setEditPatientModal({ ...editPatientModal, address: e.target.value })} />
+                </label>
+              </div>
+              {editPatientModal.invoices && editPatientModal.invoices.length > 0 && (
+                <div style={{ marginTop: 14, padding: 12, background: 'var(--surface2)', borderRadius: 8, border: '1px solid var(--border)' }}>
+                  <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 8 }}>Billing &amp; Refund Status</div>
+                  {editPatientModal.invoices.map((inv: any) => (
+                    <div key={inv.invoice_id} className="between" style={{ fontSize: 12.5, padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
+                      <div>
+                        <strong>{inv.invoice_number}</strong> ({inv.lab_number}) · Total: <strong>{formatMoney(inv.total)}</strong> · Paid: <strong>{formatMoney(inv.paid)}</strong> · Bal: <strong>{formatMoney(inv.balance)}</strong>
+                      </div>
+                      {Number(inv.paid) > 0 ? (
+                        <button
+                          type="button"
+                          className="small danger"
+                          onClick={async () => {
+                            try {
+                              await apiFetch(`/invoices/${inv.invoice_id}/refund`, { method: 'POST' });
+                              showToast(`Refunded ${inv.invoice_number}`);
+                              setEditPatientModal({
+                                ...editPatientModal,
+                                invoices: editPatientModal.invoices?.map((x) =>
+                                  x.invoice_id === inv.invoice_id ? { ...x, paid: 0, balance: 0 } : x
+                                ),
+                              });
+                              loadPatients();
+                            } catch (err: any) {
+                              showToast(err.message || 'Refund failed');
+                            }
+                          }}
+                        >
+                          Refund Paid Amount
+                        </button>
+                      ) : (
+                        <span className="tag green">Refunded / Zero Paid</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setEditPatientModal(null)}>Cancel</button>
+                <button type="submit" className="primary">Save Changes</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deletePatientModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 460 }}>
+            <h2 style={{ marginTop: 0 }}>Delete Patient</h2>
+            <p>
+              Are you sure you want to delete <strong>{deletePatientModal.name}</strong> ({deletePatientModal.mr_number})?
+            </p>
+            {deletePatientModal.error && (
+              <div
+                style={{
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  padding: '10px 12px',
+                  borderRadius: 6,
+                  marginBottom: 12,
+                  fontSize: 13,
+                  fontWeight: 500,
+                }}
+              >
+                {deletePatientModal.error}
+              </div>
+            )}
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" onClick={() => setDeletePatientModal(null)}>Close</button>
+              <button
+                type="button"
+                className="danger"
+                onClick={async () => {
+                  try {
+                    await apiFetch(`/patients/${deletePatientModal.id}`, { method: 'DELETE' });
+                    showToast('Patient deleted');
+                    if (selectedPatient?.id === deletePatientModal.id) setSelectedPatient(null);
+                    setDeletePatientModal(null);
+                    loadPatients();
+                  } catch (err: any) {
+                    const msg = err.message || 'Cannot delete patient';
+                    setDeletePatientModal({ ...deletePatientModal, error: msg });
+                    showToast(msg);
+                  }
+                }}
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {rejectSampleModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 440 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Reject Specimen</h2>
+              <button type="button" className="small" onClick={() => setRejectSampleModal(null)}>Close</button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!rejectSampleModal.reason.trim()) return;
+                try {
+                  await apiFetch(`/samples/${rejectSampleModal.sampleId}/reject`, {
+                    method: 'POST',
+                    body: JSON.stringify({ reason: rejectSampleModal.reason.trim() }),
+                  });
+                  showToast('Specimen rejected');
+                  setRejectSampleModal(null);
+                  openPatientProfile(selectedPatient);
+                } catch (err: any) {
+                  showToast(err.message || 'Failed to reject specimen');
+                }
+              }}
+            >
+              <label>
+                Rejection Reason *
+                <input
+                  value={rejectSampleModal.reason}
+                  onChange={(e) => setRejectSampleModal({ ...rejectSampleModal, reason: e.target.value })}
+                  placeholder="e.g. Hemolyzed, Insufficient Sample"
+                  required
+                />
+              </label>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setRejectSampleModal(null)}>Cancel</button>
+                <button type="submit" className="danger">Reject Specimen</button>
+              </div>
+            </form>
           </div>
         </div>
       )}

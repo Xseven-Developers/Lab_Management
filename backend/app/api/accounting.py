@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from decimal import Decimal
 from io import BytesIO
 from typing import Optional, List
@@ -12,7 +12,7 @@ from app.db.models import (
     User, Invoice, Payment, Expense, RateList, Rate, Test,
     Doctor, DoctorCategoryRate, DoctorTestRate, Panel, PanelRate,
     Package, PackageTest, DoctorProfitLedger, CorporateClient, Location,
-    DiscountCard, Registration, RegistrationTest, HomeCollection, Camp
+    DiscountCard, Registration, RegistrationTest, HomeCollection, Camp, AuditLog
 )
 from app.core.security import get_current_user, resolve_location_scope
 from app.core.permissions import require_action
@@ -113,6 +113,8 @@ def add_payment(
     amt = Decimal(str(payload.amount)).quantize(Decimal("0.01"))
     if amt <= 0:
         raise HTTPException(status_code=400, detail="Amount must be positive")
+    if amt > Decimal(inv.balance):
+        raise HTTPException(status_code=400, detail=f"Payment amount (Rs {amt}) cannot exceed remaining invoice balance (Rs {inv.balance})")
     pay = Payment(
         lab_id=user.lab_id,
         location_id=inv.location_id,
@@ -150,7 +152,11 @@ def edit_payment(
         raise HTTPException(status_code=404, detail="Payment not found")
     old_amt = Decimal(pay.amount)
     new_amt = Decimal(str(payload.amount)).quantize(Decimal("0.01"))
+    if new_amt <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be positive")
     inv = pay.invoice
+    if new_amt > Decimal(inv.total):
+        raise HTTPException(status_code=400, detail=f"Payment amount (Rs {new_amt}) cannot exceed invoice total (Rs {inv.total})")
     inv.paid = max(Decimal("0.00"), Decimal(inv.paid) - old_amt + new_amt)
     inv.balance = max(Decimal("0.00"), Decimal(inv.total) - inv.paid)
     pay.amount = new_amt
@@ -597,6 +603,7 @@ class PackageUpdateIn(BaseModel):
     discount_pct: Optional[float] = None
     available_count: Optional[int] = None
     is_active: Optional[bool] = None
+    test_ids: Optional[List[int]] = None
 
 
 @router.put("/packages/{package_id}")
@@ -604,6 +611,11 @@ def update_package(package_id: int, payload: PackageUpdateIn, user: User = Depen
     pkg = db.query(Package).filter(Package.id == package_id, Package.lab_id == user.lab_id).first()
     if not pkg:
         raise HTTPException(status_code=404, detail="Package not found")
+    if payload.test_ids is not None:
+        db.query(PackageTest).filter(PackageTest.package_id == pkg.id).delete()
+        for tid in payload.test_ids:
+            db.add(PackageTest(package_id=pkg.id, test_id=int(tid)))
+        db.flush()
     pts = db.query(PackageTest).filter(PackageTest.package_id == pkg.id).all()
     base_total = sum(float(pt.test.base_rate) for pt in pts if pt.test)
     if payload.discount_pct is not None and base_total > 0:
@@ -627,6 +639,27 @@ def get_doctor_profit(user: User = Depends(get_current_user), db: Session = Depe
         entries = db.query(DoctorProfitLedger).filter(DoctorProfitLedger.doctor_id == d.id).all()
         total_profit = sum(float(e.profit_amount) for e in entries)
         paid = sum(float(e.paid_amount) for e in entries)
+        regs = db.query(Registration).filter(Registration.lab_id == user.lab_id, Registration.doctor_id == d.id).order_by(Registration.id.desc()).all()
+        patients_list = [
+            {
+                "lab_number": r.lab_number,
+                "patient_name": r.patient.name if r.patient else "",
+                "mr_number": r.patient.mr_number if r.patient else "",
+                "tests": ", ".join(rt.test.code for rt in r.tests),
+                "amount": sum(float(rt.price or rt.test.base_rate) for rt in r.tests),
+                "date": r.registered_at.isoformat(),
+            }
+            for r in regs
+        ]
+        payments_list = [
+            {
+                "id": e.id,
+                "profit_amount": float(e.profit_amount),
+                "paid_amount": float(e.paid_amount),
+                "status": e.status,
+            }
+            for e in entries
+        ]
         out.append({
             "doctor_id": d.id,
             "name": d.name,
@@ -636,8 +669,24 @@ def get_doctor_profit(user: User = Depends(get_current_user), db: Session = Depe
             "total_profit": total_profit,
             "paid_amount": paid,
             "remaining": max(0.0, total_profit - paid),
+            "patients": patients_list,
+            "payments": payments_list,
         })
     return out
+
+
+@router.post("/invoices/{invoice_id}/refund")
+def refund_invoice(invoice_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id, Invoice.lab_id == user.lab_id).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    refunded_amt = float(inv.paid or 0)
+    inv.paid = Decimal("0.00")
+    inv.balance = Decimal("0.00")
+    inv.status = "Refunded"
+    write_audit(db, user, "REFUND_INVOICE", "invoice", inv.invoice_number, new_value=f"Refunded Rs {refunded_amt}")
+    db.commit()
+    return {"refunded": refunded_amt, "status": inv.status}
 
 
 @router.get("/corporate-clients")
@@ -660,10 +709,13 @@ def list_corporate(user: User = Depends(get_current_user), db: Session = Depends
 def accounting_summary(
     report_key: str = Query("daily_collection"),
     format: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    location_id: Optional[int] = Query(None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    scope_loc = resolve_location_scope(user, None)
+    scope_loc = resolve_location_scope(user, location_id)
     pay_q = db.query(Payment).filter(Payment.lab_id == user.lab_id, Payment.deleted_at.is_(None))
     inv_q = db.query(Invoice).filter(Invoice.lab_id == user.lab_id)
     exp_q = db.query(Expense).filter(Expense.lab_id == user.lab_id)
@@ -672,9 +724,20 @@ def accounting_summary(
         inv_q = inv_q.filter(Invoice.location_id == scope_loc)
         exp_q = exp_q.filter(Expense.location_id == scope_loc)
 
-    payments = pay_q.all()
-    invoices = inv_q.all()
-    expenses = exp_q.all()
+    dt_from = datetime.strptime(date_from, "%Y-%m-%d") if date_from else None
+    dt_to = (datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1)) if date_to else None
+    if dt_from:
+        pay_q = pay_q.filter(Payment.paid_at >= dt_from)
+        inv_q = inv_q.filter(Invoice.issued_at >= dt_from)
+        exp_q = exp_q.filter(Expense.expense_date >= dt_from.date())
+    if dt_to:
+        pay_q = pay_q.filter(Payment.paid_at < dt_to)
+        inv_q = inv_q.filter(Invoice.issued_at < dt_to)
+        exp_q = exp_q.filter(Expense.expense_date < dt_to.date())
+
+    payments = pay_q.order_by(Payment.paid_at.desc()).all()
+    invoices = inv_q.order_by(Invoice.issued_at.desc()).all()
+    expenses = exp_q.order_by(Expense.expense_date.desc()).all()
 
     total_collected = sum(float(p.amount) for p in payments)
     total_outstanding = sum(float(i.balance) for i in invoices)
@@ -709,7 +772,7 @@ def accounting_summary(
     columns: List[str] = ["Item", "Detail", "Amount (Rs)"]
     rows: List[dict] = []
     if report_key in ("daily_collection", "cash_book"):
-        columns = ["Time", "Invoice", "Patient", "Method", "Center", "Collected By", "Amount"]
+        columns = ["Time", "Invoice", "Patient", "Method", "CC", "Collected By", "Amount"]
         rows = [
             {
                 "c1": p.paid_at.strftime("%d %b %Y %I:%M %p"),
@@ -717,7 +780,7 @@ def accounting_summary(
                 "c3": p.invoice.registration.patient.name if p.invoice and p.invoice.registration else "—",
                 "c4": p.method,
                 "c5": p.location.name if p.location else "—",
-                "c6": p.collector.full_name if p.collector else "Counter",
+                "c6": p.receiver.full_name if p.receiver else "Counter",
                 "c7": float(p.amount),
             }
             for p in payments
@@ -744,9 +807,11 @@ def accounting_summary(
             }
             for i in invoices if float(i.balance) > 0
         ]
-    elif report_key == "discounts":
+    discount_rows: List[dict] = []
+    refund_rows: List[dict] = []
+    if report_key == "discounts":
         columns = ["Invoice No", "Patient", "Subtotal", "Discount", "Net Total", "Date"]
-        rows = [
+        discount_rows = [
             {
                 "c1": i.invoice_number,
                 "c2": i.registration.patient.name if i.registration else "—",
@@ -757,6 +822,20 @@ def accounting_summary(
             }
             for i in invoices if float(i.discount_amount) > 0
         ]
+        ref_q = db.query(AuditLog).filter(AuditLog.lab_id == user.lab_id, AuditLog.action == "REFUND_INVOICE")
+        if dt_from:
+            ref_q = ref_q.filter(AuditLog.at >= dt_from)
+        if dt_to:
+            ref_q = ref_q.filter(AuditLog.at < dt_to)
+        refund_rows = [
+            {
+                "c1": r.entity_id or "—",
+                "c2": r.new_value or "Refunded",
+                "c3": r.at.strftime("%d %b %Y %I:%M %p"),
+            }
+            for r in ref_q.order_by(AuditLog.at.desc()).all()
+        ]
+        rows = discount_rows
     elif report_key == "test_revenue":
         columns = ["Test Code", "Test Name", "Count", "Revenue (Rs)"]
         rts = db.query(RegistrationTest).join(Registration).filter(Registration.lab_id == user.lab_id).all()
@@ -765,7 +844,7 @@ def accounting_summary(
             k = rt.test.code
             by_t.setdefault(k, {"name": rt.test.name, "cnt": 0, "rev": 0.0})
             by_t[k]["cnt"] += 1
-            by_t[k]["rev"] += float(rt.price or rt.test.base_rate)
+            by_t[k]["rev"] += float(rt.rate or rt.test.base_rate)
         rows = [{"c1": k, "c2": v["name"], "c3": v["cnt"], "c4": v["rev"]} for k, v in by_t.items()]
     elif report_key == "location_collection":
         columns = ["Collection Center", "Payments", "Collected (Rs)", "Remaining Due (Rs)"]
@@ -828,6 +907,8 @@ def accounting_summary(
         },
         "columns": columns,
         "rows": rows,
+        "discount_rows": discount_rows,
+        "refund_rows": refund_rows,
         "expenses": [
             {
                 "id": e.id,

@@ -45,7 +45,7 @@ MENU_CATALOG: List[Dict] = [
             {"key": "rates", "label": "Rate Lists"},
             {"key": "invoices", "label": "Invoices"},
             {"key": "payments", "label": "Payments"},
-            {"key": "center-rates", "label": "Center Rates"},
+            {"key": "center-rates", "label": "CC Rates"},
             {"key": "doctor-rates", "label": "Doctor Rates"},
             {"key": "panel-rates", "label": "Panel Rates"},
             {"key": "packages", "label": "Packages"},
@@ -99,7 +99,7 @@ MENU_CATALOG: List[Dict] = [
         "menu": "admin",
         "label": "Admin",
         "submenus": [
-            {"key": "centers", "label": "Centers & Logins"},
+            {"key": "centers", "label": "Collection Centers & Logins"},
             {"key": "users", "label": "Users & Roles"},
             {"key": "workflow", "label": "Workflow Rules"},
             {"key": "numbering", "label": "Numbering"},

@@ -196,3 +196,106 @@ def test_suppliers_purchase_orders_and_packages(client: TestClient):
     upd_pkg = client.put(f"/api/v1/packages/{pkg_id}", headers=headers, json={"discount_pct": 20})
     assert upd_pkg.status_code == 200
 
+
+def test_security_and_refund_before_delete(client: TestClient):
+    admin_token = _login(client, "admin", "admin123")
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    gulberg_token = _login(client, "gulberg", "gulberg123")
+    gulberg_headers = {"Authorization": f"Bearer {gulberg_token}"}
+
+    # 1. Non-admin cannot mutate /admin/users
+    unauth = client.post(
+        "/api/v1/admin/users",
+        headers=gulberg_headers,
+        json={"username": "hackuser", "password": "Password1!", "full_name": "Hack", "role_id": 1},
+    )
+    assert unauth.status_code == 403
+
+    # 2. Negative paid_amount is rejected
+    tests = client.get("/api/v1/msds/tests", headers=admin_headers).json()
+    neg_reg = client.post(
+        "/api/v1/registrations",
+        headers=admin_headers,
+        json={"name": "Neg Test", "age_years": 25, "gender": "Male", "mobile": "0300-1112223", "test_ids": [tests[0]["id"]], "paid_amount": -100},
+    )
+    assert neg_reg.status_code == 400
+
+    # 3. Refund-before-delete validation
+    reg_res = client.post(
+        "/api/v1/registrations",
+        headers=admin_headers,
+        json={"name": "Refund Check", "age_years": 30, "gender": "Male", "mobile": "0300-4445556", "test_ids": [tests[0]["id"]], "paid_amount": 500},
+    )
+    assert reg_res.status_code == 200
+    pat_id = reg_res.json()["patient_id"]
+    inv_id = reg_res.json()["invoice_id"]
+
+    blocked_del = client.delete(f"/api/v1/patients/{pat_id}", headers=admin_headers)
+    assert blocked_del.status_code == 400
+    assert "refunded" in blocked_del.json()["detail"].lower()
+
+    ref_res = client.post(f"/api/v1/invoices/{inv_id}/refund", headers=admin_headers)
+    assert ref_res.status_code == 200
+
+    ok_del = client.delete(f"/api/v1/patients/{pat_id}", headers=admin_headers)
+    assert ok_del.status_code == 200
+
+
+def test_msds_catalog_and_all_accounting_reports(client: TestClient):
+    import uuid
+    token = _login(client, "admin", "admin123")
+    headers = {"Authorization": f"Bearer {token}"}
+    unique_code = f"TST{uuid.uuid4().hex[:5].upper()}"
+
+    # 1. Create test with parameters, edit, duplicate, bulk-update
+    create_res = client.post(
+        "/api/v1/msds/tests",
+        headers=headers,
+        json={
+            "code": unique_code,
+            "name": "Custom Panel",
+            "category_name": "Biochemistry",
+            "sample_type": "Serum",
+            "container": "SST (Yellow)",
+            "tat_hours": 4,
+            "base_rate": 1000,
+            "parameters": [
+                {"name": "Custom Param A", "unit": "mg/dL", "result_type": "numeric", "normal_low": 10, "normal_high": 50}
+            ],
+        },
+    )
+    assert create_res.status_code == 200
+    tid = create_res.json()["id"]
+
+    upd_res = client.put(
+        f"/api/v1/msds/tests/{tid}",
+        headers=headers,
+        json={"name": "Custom Panel Updated", "base_rate": 1200},
+    )
+    assert upd_res.status_code == 200
+
+    dup_res = client.post(f"/api/v1/msds/tests/{tid}/duplicate", headers=headers)
+    assert dup_res.status_code == 200
+    dup_id = dup_res.json()["id"]
+
+    bulk_res = client.post(
+        "/api/v1/msds/tests/bulk-update",
+        headers=headers,
+        json={"test_ids": [tid, dup_id], "rate_mode": "percent", "rate_value": 10, "tat_hours": 8},
+    )
+    assert bulk_res.status_code == 200
+    assert bulk_res.json()["updated_count"] == 2
+
+    # 2. Verify all 13 accounting summary reports return 200 with columns & rows
+    for rk in (
+        "daily_collection", "cash_book", "payment_received", "outstanding",
+        "discounts", "test_revenue", "location_collection", "collector_collection",
+        "camp_collection", "doctor_profit", "corporate_ledger", "expenses", "profit_loss",
+    ):
+        r = client.get(f"/api/v1/accounting/summary?report_key={rk}", headers=headers)
+        assert r.status_code == 200, f"Report {rk} failed: {r.text}"
+        data = r.json()
+        assert "columns" in data and "rows" in data
+
+
+

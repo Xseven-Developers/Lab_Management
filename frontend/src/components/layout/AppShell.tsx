@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Search, Bell, Sun, Moon, LayoutGrid, PanelLeft, LogOut,
-  ChevronDown, ChevronRight, Menu
+  ChevronDown, ChevronRight, Menu, ArrowLeft
 } from 'lucide-react';
 import { useAppStore, getEffectivePermissions } from '../../store/useAppStore';
 import { apiFetch } from '../../api/client';
@@ -13,7 +13,7 @@ interface Props {
 export const AppShell: React.FC<Props> = ({ children }) => {
   const {
     user, viewMode, setViewMode, theme, toggleTheme,
-    activeMenu, activeSub, navigate, previewRole, setPreviewRole,
+    activeMenu, activeSub, navHistory, navigate, goBack, previewRole, setPreviewRole,
     setSelectedRegistrationId, logout, toast
   } = useAppStore();
   const [globalQ, setGlobalQ] = useState('');
@@ -312,6 +312,9 @@ export const AppShell: React.FC<Props> = ({ children }) => {
                     borderRight: '1px solid var(--border)',
                     padding: '12px 8px',
                     flexShrink: 0,
+                    position: 'sticky',
+                    top: 54,
+                    height: 'calc(100vh - 54px)',
                     overflowY: 'auto',
                   }
             }
@@ -391,11 +394,28 @@ export const AppShell: React.FC<Props> = ({ children }) => {
         )}
 
         <main className="app-main" style={{ flex: 1, minWidth: 0, padding: '18px 24px', maxWidth: 1320, margin: '0 auto', width: '100%' }}>
-          {/* Breadcrumb */}
-          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 12 }}>
-            {activeMenuObj?.label} / <strong style={{ color: 'var(--text)' }}>{activeSubObj?.label}</strong>
+          {/* Breadcrumb + Back Button */}
+          <div className="between" style={{ marginBottom: 12, gap: 10 }}>
+            <div className="row" style={{ gap: 8, fontSize: 12, color: 'var(--muted)' }}>
+              {navHistory.length > 0 && (
+                <button
+                  type="button"
+                  className="small"
+                  onClick={goBack}
+                  title="Go back to previous view"
+                  style={{ minHeight: 28, padding: '0 10px', fontWeight: 600 }}
+                >
+                  <ArrowLeft size={14} /> Back
+                </button>
+              )}
+              <span>
+                {activeMenuObj?.label} / <strong style={{ color: 'var(--text)' }}>{activeSubObj?.label}</strong>
+              </span>
+            </div>
           </div>
-          {children}
+          <div key={`${activeMenu}-${activeSub}`} className="page-enter">
+            {children}
+          </div>
         </main>
       </div>
 
@@ -432,7 +452,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
         }}
       >
         <span>Lab Software · Scope v5.1</span>
-        <span>Center-isolated · Deterministic rules engine · Excel (.xlsx) & Barcode-only</span>
+        <span>CC-isolated · Deterministic rules engine · Excel (.xlsx) & Barcode-only</span>
       </footer>
     </div>
   );

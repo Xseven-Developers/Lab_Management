@@ -387,6 +387,10 @@ def create_registration(
 ):
     if not payload.test_ids:
         raise HTTPException(status_code=400, detail="At least one test is required")
+    if payload.paid_amount < 0 or payload.discount_value < 0:
+        raise HTTPException(status_code=400, detail="Amounts cannot be negative")
+    if payload.age_years < 0 or payload.age_years > 150:
+        raise HTTPException(status_code=400, detail="Invalid patient age")
 
     loc_id = resolve_location_scope(user, payload.location_id)
     if not loc_id:
@@ -663,6 +667,13 @@ def update_patient(patient_id: int, payload: PatientUpdateIn, user: User = Depen
     pat = db.query(Patient).filter(Patient.id == patient_id, Patient.lab_id == user.lab_id, Patient.deleted_at.is_(None)).first()
     if not pat:
         raise HTTPException(status_code=404, detail="Patient not found")
+    scoped_loc = resolve_location_scope(user, None)
+    if scoped_loc is not None:
+        has_reg = db.query(Registration).filter(Registration.patient_id == pat.id, Registration.location_id == scoped_loc).first()
+        if not has_reg:
+            raise HTTPException(status_code=403, detail="Not authorized to modify patients from another center")
+    if payload.age_years is not None and (payload.age_years < 0 or payload.age_years > 150):
+        raise HTTPException(status_code=400, detail="Invalid patient age")
     for field in ("name", "father_name", "age_years", "gender", "mobile", "cnic", "blood_group", "address", "ghcc_number"):
         val = getattr(payload, field)
         if val is not None:
@@ -677,6 +688,21 @@ def delete_patient(patient_id: int, user: User = Depends(get_current_user), db: 
     pat = db.query(Patient).filter(Patient.id == patient_id, Patient.lab_id == user.lab_id, Patient.deleted_at.is_(None)).first()
     if not pat:
         raise HTTPException(status_code=404, detail="Patient not found")
+    scoped_loc = resolve_location_scope(user, None)
+    if scoped_loc is not None:
+        has_reg = db.query(Registration).filter(Registration.patient_id == pat.id, Registration.location_id == scoped_loc).first()
+        if not has_reg:
+            raise HTTPException(status_code=403, detail="Not authorized to delete patients from another center")
+    # Block deletion until any paid invoice amount is refunded
+    regs = db.query(Registration).filter(Registration.patient_id == pat.id).all()
+    for r in regs:
+        invs = db.query(Invoice).filter(Invoice.registration_id == r.id).all()
+        for inv in invs:
+            if float(inv.paid or 0) > 0 and getattr(inv, "status", None) != "Refunded":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Patient cannot be deleted until paid invoice amount is refunded",
+                )
     pat.deleted_at = datetime.utcnow()
     write_audit(db, user, "DELETE_PATIENT", "patient", pat.mr_number, patient_id=pat.id)
     db.commit()

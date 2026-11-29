@@ -12,6 +12,8 @@ export const SamplesModule: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [boardView, setBoardView] = useState(false);
+  const [campTestQuery, setCampTestQuery] = useState('');
+  const [deleteCampModal, setDeleteCampModal] = useState<{ id: number; name: string } | null>(null);
 
   // Home collection modal
   const [showHC, setShowHC] = useState(false);
@@ -335,10 +337,11 @@ export const SamplesModule: React.FC = () => {
                       <button type="button" className="small primary" onClick={() => setSelectedCamp(c)}>
                         Rates &amp; Details
                       </button>
-                      <button
-                        type="button"
-                        className="small"
-                        onClick={() => {
+                      {c.status !== 'Completed' && (
+                        <button
+                          type="button"
+                          className="small"
+                          onClick={() => {
                           setEditCampId(c.id);
                           setCampName(c.name);
                           setCampDate(c.camp_date);
@@ -360,6 +363,7 @@ export const SamplesModule: React.FC = () => {
                       >
                         Edit
                       </button>
+                      )}
                       <button type="button" className="small" onClick={() => apiDownload(`/samples/camps/${c.id}/export?kind=tests`, `camp-${c.id}-tests.xlsx`)}>
                         Tests (.xlsx)
                       </button>
@@ -369,12 +373,7 @@ export const SamplesModule: React.FC = () => {
                       <button
                         type="button"
                         className="small danger"
-                        onClick={async () => {
-                          if (!confirm(`Delete camp '${c.name}'?`)) return;
-                          await apiFetch(`/samples/camps/${c.id}`, { method: 'DELETE' });
-                          showToast('Camp deleted');
-                          apiFetch<any[]>('/samples/camps').then(setCamps);
-                        }}
+                        onClick={() => setDeleteCampModal({ id: c.id, name: c.name })}
                       >
                         Delete
                       </button>
@@ -389,6 +388,33 @@ export const SamplesModule: React.FC = () => {
           </table>
         </div>
 
+        {deleteCampModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 420 }}>
+              <h2 style={{ marginTop: 0 }}>Delete Camp</h2>
+              <p>Are you sure you want to delete camp <strong>{deleteCampModal.name}</strong>?</p>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" onClick={() => setDeleteCampModal(null)}>Cancel</button>
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={async () => {
+                    try {
+                      await apiFetch(`/samples/camps/${deleteCampModal.id}`, { method: 'DELETE' });
+                      showToast('Camp deleted');
+                      setDeleteCampModal(null);
+                      apiFetch<any[]>('/samples/camps').then(setCamps);
+                    } catch (err: any) {
+                      showToast(err.message || 'Failed to delete camp');
+                    }
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {selectedCamp && (
           <div className="panel" style={{ borderLeft: '4px solid var(--accent)' }}>
             <div className="between" style={{ marginBottom: 10 }}>
@@ -459,29 +485,72 @@ export const SamplesModule: React.FC = () => {
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, marginBottom: 12 }}>
                 <div className="between" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
                   <strong>Camp Tests &amp; Special Rates ({campTests.length})</strong>
-                  <div className="row" style={{ gap: 6 }}>
-                    <select
-                      defaultValue=""
-                      onChange={(e) => {
-                        const t = allTests.find((x) => String(x.id) === e.target.value);
-                        if (!t) return;
-                        if (!campTests.some((ct) => ct.test_id === t.id)) {
-                          const disc = Number(campDiscPct) || 0;
-                          const cr = Math.round(Number(t.base_rate) * Math.max(0, 1 - disc / 100));
-                          setCampTests([...campTests, { test_id: t.id, code: t.code, name: t.name, base_rate: Number(t.base_rate), rate: cr }]);
-                        }
-                        e.target.value = '';
-                      }}
-                    >
-                      <option value="">+ Add Test to Camp...</option>
-                      {allTests.map((t) => (
-                        <option key={t.id} value={t.id}>{t.code} — {t.name} (Rs {t.base_rate})</option>
-                      ))}
-                    </select>
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap', position: 'relative' }}>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        value={campTestQuery}
+                        onChange={(e) => setCampTestQuery(e.target.value)}
+                        placeholder="Type test name or code to add..."
+                        style={{ minWidth: 210 }}
+                      />
+                      {campTestQuery.trim().length > 0 && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: '100%',
+                            left: 0,
+                            right: 0,
+                            background: 'var(--surface)',
+                            border: '1px solid var(--border2)',
+                            borderRadius: 6,
+                            maxHeight: 200,
+                            overflowY: 'auto',
+                            zIndex: 30,
+                            boxShadow: '0 8px 20px rgba(0,0,0,0.12)',
+                          }}
+                        >
+                          {allTests
+                            .filter((t) => {
+                              const q = campTestQuery.trim().toLowerCase();
+                              return (
+                                !campTests.some((ct) => ct.test_id === t.id) &&
+                                (t.name.toLowerCase().includes(q) || t.code.toLowerCase().includes(q))
+                              );
+                            })
+                            .slice(0, 10)
+                            .map((t) => (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => {
+                                  const disc = Math.max(0, Number(campDiscPct) || 0);
+                                  const cr = Math.round(Number(t.base_rate) * Math.max(0, 1 - disc / 100));
+                                  setCampTests([...campTests, { test_id: t.id, code: t.code, name: t.name, base_rate: Number(t.base_rate), rate: cr }]);
+                                  setCampTestQuery('');
+                                }}
+                                style={{
+                                  width: '100%',
+                                  justifyContent: 'space-between',
+                                  border: 'none',
+                                  borderBottom: '1px solid var(--border)',
+                                  borderRadius: 0,
+                                  fontSize: 12,
+                                }}
+                              >
+                                <span><strong>{t.code}</strong> — {t.name}</span>
+                                <span style={{ color: 'var(--muted)' }}>Rs {t.base_rate}</span>
+                              </button>
+                            ))}
+                        </div>
+                      )}
+                    </div>
                     <input
                       type="number"
+                      min={0}
+                      max={100}
+                      onKeyDown={(e) => { if (e.key === '-' || e.key === 'e') e.preventDefault(); }}
                       value={campDiscPct}
-                      onChange={(e) => setCampDiscPct(e.target.value)}
+                      onChange={(e) => setCampDiscPct(String(Math.max(0, Number(e.target.value) || 0)))}
                       style={{ width: 64 }}
                       title="Camp discount %"
                     />
@@ -489,7 +558,7 @@ export const SamplesModule: React.FC = () => {
                       type="button"
                       className="small"
                       onClick={() => {
-                        const disc = Number(campDiscPct) || 0;
+                        const disc = Math.max(0, Number(campDiscPct) || 0);
                         setCampTests(campTests.map((ct) => ({ ...ct, rate: Math.round(ct.base_rate * Math.max(0, 1 - disc / 100)) })));
                         showToast(`Applied ${disc}% camp discount to selected tests`);
                       }}
@@ -608,11 +677,40 @@ export const SamplesModule: React.FC = () => {
   if (activeSub === 'labels') {
     return (
       <div>
-        <h1>Labels & Barcodes (Code 128)</h1>
-        <div className="sub">Clean specimen labels — separate from invoice & report printing</div>
-        <div className="grid3">
+        <div className="between" style={{ marginBottom: 12 }}>
+          <div>
+            <h1 style={{ margin: 0 }}>Labels &amp; Barcodes (Code 128)</h1>
+            <div className="sub" style={{ marginBottom: 0 }}>Clean specimen labels — multiple labels print together on one sheet without page waste</div>
+          </div>
+          <button type="button" className="primary" onClick={() => printSection('printable-all-labels')}>
+            Print All Visible Labels
+          </button>
+        </div>
+        <div
+          id="printable-all-labels"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 12,
+            alignItems: 'flex-start',
+          }}
+        >
           {samples.slice(0, 9).map((s) => (
-            <div key={s.id} id={`label-${s.id}`} className="panel" style={{ border: '1.5px solid #111', background: '#fff', color: '#111', maxWidth: 320 }}>
+            <div
+              key={s.id}
+              id={`label-${s.id}`}
+              className="panel"
+              style={{
+                border: '1.5px solid #111',
+                background: '#fff',
+                color: '#111',
+                width: 280,
+                padding: 12,
+                margin: 0,
+                pageBreakInside: 'avoid',
+                breakInside: 'avoid',
+              }}
+            >
               <div className="between" style={{ borderBottom: '1px solid #111', paddingBottom: 4, marginBottom: 6 }}>
                 <strong style={{ fontSize: 12 }}>LAB SOFTWARE</strong>
                 <span style={{ fontSize: 10, fontWeight: 700 }}>{s.priority.toUpperCase()}</span>
@@ -735,7 +833,7 @@ export const SamplesModule: React.FC = () => {
               <th>Lab No</th>
               <th>Patient</th>
               <th>Sample / Container</th>
-              <th>Center</th>
+              <th>CC</th>
               <th>Status</th>
               <th>Actions</th>
             </tr>

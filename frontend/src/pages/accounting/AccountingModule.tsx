@@ -31,11 +31,25 @@ export const AccountingModule: React.FC = () => {
   const [summary, setSummary] = useState<any>(null);
   const [invSearch, setInvSearch] = useState('');
   const [reportKey, setReportKey] = useState('daily_collection');
+  const [summaryLocId, setSummaryLocId] = useState('');
+  const [summaryFrom, setSummaryFrom] = useState('');
+  const [summaryTo, setSummaryTo] = useState('');
+  const [acctLocations, setAcctLocations] = useState<any[]>([]);
+  const [printInvModal, setPrintInvModal] = useState<any>(null);
 
   // Discount bearer settings
   const [labPct, setLabPct] = useState('100');
   const [ctrPct, setCtrPct] = useState('0');
   const [mainPct, setMainPct] = useState('100');
+  const [editPayModal, setEditPayModal] = useState<{ id: number; invoice_number: string; amount: string; method: string } | null>(null);
+  const [deletePayModal, setDeletePayModal] = useState<{ id: number; invoice_number: string; amount: number } | null>(null);
+  const [bulkPctModal, setBulkPctModal] = useState<{ pct: string } | null>(null);
+  const [dupRateModal, setDupRateModal] = useState<{ targetId: string } | null>(null);
+  const [newPkgModal, setNewPkgModal] = useState<{ name: string; code: string; discount_pct: string } | null>(null);
+  const [payDocModal, setPayDocModal] = useState<{ doctor_id: number; name: string; remaining: number; amount: string } | null>(null);
+  const [corpPayModal, setCorpPayModal] = useState<{ id: number; name: string; balance: number; amount: string } | null>(null);
+  const [receiveInvModal, setReceiveInvModal] = useState<{ id: number; invoice_number: string; balance: number; amount: string; method: string } | null>(null);
+  const [refundInvModal, setRefundInvModal] = useState<{ id: number; invoice_number: string; paid: number } | null>(null);
 
   const actions = user?.actions || {};
 
@@ -75,7 +89,10 @@ export const AccountingModule: React.FC = () => {
     if (activeSub === 'packages') apiFetch<any[]>('/packages').then(setPackages);
     if (activeSub === 'doctor-profit') apiFetch<any[]>('/doctor-profit').then(setDocProfit);
     if (activeSub === 'corporate') apiFetch<any[]>('/corporate-clients').then(setCorporate);
-    if (activeSub === 'summary') apiFetch<any>('/accounting/summary').then(setSummary);
+    if (activeSub === 'summary') {
+      apiFetch<any[]>('/admin/locations').then(setAcctLocations).catch(() => {});
+      apiFetch<any>('/accounting/summary').then(setSummary);
+    }
   }, [activeSub]);
 
   const selectRateList = async (rl: any) => {
@@ -223,7 +240,7 @@ export const AccountingModule: React.FC = () => {
                 <th>Invoice</th>
                 <th>Patient</th>
                 <th>Method</th>
-                <th>Center</th>
+                <th>CC</th>
                 <th>Received By</th>
                 <th className="num-col">Amount</th>
                 <th>Status</th>
@@ -248,16 +265,7 @@ export const AccountingModule: React.FC = () => {
                           <button
                             type="button"
                             className="small"
-                            onClick={async () => {
-                              const amt = prompt(`Edit payment amount for ${p.invoice_number}:`, String(p.amount));
-                              if (!amt) return;
-                              await apiFetch(`/payments/${p.id}`, {
-                                method: 'PATCH',
-                                body: JSON.stringify({ amount: Number(amt), method: p.method }),
-                              });
-                              showToast('Payment updated & audit-logged');
-                              loadPayments();
-                            }}
+                            onClick={() => setEditPayModal({ id: p.id, invoice_number: p.invoice_number, amount: String(p.amount), method: p.method || 'Cash' })}
                           >
                             Edit
                           </button>
@@ -266,12 +274,7 @@ export const AccountingModule: React.FC = () => {
                           <button
                             type="button"
                             className="small danger"
-                            onClick={async () => {
-                              if (!confirm('Delete this payment?')) return;
-                              await apiFetch(`/payments/${p.id}`, { method: 'DELETE' });
-                              showToast('Payment deleted & audit-logged');
-                              loadPayments();
-                            }}
+                            onClick={() => setDeletePayModal({ id: p.id, invoice_number: p.invoice_number, amount: p.amount })}
                           >
                             Delete
                           </button>
@@ -284,6 +287,81 @@ export const AccountingModule: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {editPayModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 420 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Edit Payment</h2>
+                <button type="button" className="small" onClick={() => setEditPayModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const amt = Number(editPayModal.amount);
+                  if (!amt || amt <= 0) return;
+                  try {
+                    await apiFetch(`/payments/${editPayModal.id}`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ amount: amt, method: editPayModal.method }),
+                    });
+                    showToast('Payment updated & audit-logged');
+                    setEditPayModal(null);
+                    loadPayments();
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to update payment');
+                  }
+                }}
+              >
+                <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 10 }}>
+                  <label>
+                    Amount for {editPayModal.invoice_number} *
+                    <input type="number" min={1} step="0.01" value={editPayModal.amount} onChange={(e) => setEditPayModal({ ...editPayModal, amount: e.target.value })} required />
+                  </label>
+                  <label>
+                    Method
+                    <select value={editPayModal.method} onChange={(e) => setEditPayModal({ ...editPayModal, method: e.target.value })}>
+                      <option value="Cash">Cash</option>
+                      <option value="Card">Card</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="Online">Online</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setEditPayModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Save Payment</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+        {deletePayModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 420 }}>
+              <h2 style={{ marginTop: 0 }}>Delete Payment</h2>
+              <p>Delete payment of <strong>{formatMoney(deletePayModal.amount)}</strong> for <strong>{deletePayModal.invoice_number}</strong>?</p>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" onClick={() => setDeletePayModal(null)}>Cancel</button>
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={async () => {
+                    try {
+                      await apiFetch(`/payments/${deletePayModal.id}`, { method: 'DELETE' });
+                      showToast('Payment deleted & audit-logged');
+                      setDeletePayModal(null);
+                      loadPayments();
+                    } catch (err: any) {
+                      showToast(err.message || 'Failed to delete payment');
+                    }
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -295,7 +373,7 @@ export const AccountingModule: React.FC = () => {
       <div>
         <div className="between" style={{ marginBottom: 12 }}>
           <div>
-            <h1 style={{ margin: 0 }}>Center Rates & CC Share</h1>
+            <h1 style={{ margin: 0 }}>Collection Center Rates &amp; CC Share</h1>
             <div className="sub" style={{ marginBottom: 0 }}>Select Collection Center from dropdown, edit category-wise rates & TAT</div>
           </div>
           <select
@@ -383,32 +461,17 @@ export const AccountingModule: React.FC = () => {
                   <button
                     type="button"
                     className="small"
-                    onClick={async () => {
-                      const pct = prompt('Apply % change across all tests (e.g. 10 for +10%, -10 for -10%):', '10');
-                      if (!pct) return;
-                      await apiFetch(`/rate-lists/${selectedRL.id}/apply-percentage`, {
-                        method: 'POST',
-                        body: JSON.stringify({ percent_change: Number(pct) }),
-                      });
-                      showToast(`Applied ${pct}% change`);
-                      selectRateList(selectedRL);
-                    }}
+                    onClick={() => setBulkPctModal({ pct: '10' })}
                   >
                     Bulk % Apply
                   </button>
                   <button
                     type="button"
                     className="small"
-                    onClick={async () => {
+                    onClick={() => {
                       const others = rateLists.filter((x) => x.id !== selectedRL.id);
                       if (others.length === 0) return;
-                      const tgtName = prompt(`Copy ${selectedRL.name} to which center? (${others.map((o) => `${o.id}:${o.name}`).join(', ')})`, String(others[0].id));
-                      if (!tgtName) return;
-                      await apiFetch(`/rate-lists/${selectedRL.id}/duplicate`, {
-                        method: 'POST',
-                        body: JSON.stringify({ target_rate_list_id: Number(tgtName) }),
-                      });
-                      showToast('Rate list duplicated');
+                      setDupRateModal({ targetId: String(others[0].id) });
                     }}
                   >
                     Duplicate List
@@ -491,7 +554,7 @@ export const AccountingModule: React.FC = () => {
                     <th>Category</th>
                     <th style={{ width: 90 }}>TAT (hrs)</th>
                     <th className="num-col">Base Rate</th>
-                    <th style={{ width: 120 }}>Center Rate (Rs)</th>
+                    <th style={{ width: 120 }}>CC Rate (Rs)</th>
                     {!isMain && <th style={{ width: 125 }}>CC Share %</th>}
                     {!isMain && <th className="num-col">CC Share (Rs)</th>}
                     <th style={{ width: 145 }}>Discount Beared By</th>
@@ -565,7 +628,18 @@ export const AccountingModule: React.FC = () => {
                           <option value="Lab 100%">Lab 100%</option>
                           <option value="CC 100%">CC 100%</option>
                           <option value="50/50">50 / 50</option>
+                          <option value="Custom">Custom</option>
                         </select>
+                        {r.discount_beared_by && !['Inherit', 'Lab 100%', 'CC 100%', '50/50'].includes(r.discount_beared_by) && (
+                          <input
+                            value={r.discount_beared_by === 'Custom' ? '' : r.discount_beared_by}
+                            onChange={(e) =>
+                              setRlRates(rlRates.map((x) => (x.test_id === r.test_id ? { ...x, discount_beared_by: e.target.value || 'Custom' } : x)))
+                            }
+                            placeholder="e.g. Lab 70% / CC 30%"
+                            style={{ width: 130, marginTop: 4, fontSize: 11.5 }}
+                          />
+                        )}
                       </td>
                     </tr>
                       );
@@ -574,6 +648,79 @@ export const AccountingModule: React.FC = () => {
               </table>
             </div>
           </>
+        )}
+        {bulkPctModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 420 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Bulk % Rate Adjustment</h2>
+                <button type="button" className="small" onClick={() => setBulkPctModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  try {
+                    await apiFetch(`/rate-lists/${selectedRL.id}/apply-percentage`, {
+                      method: 'POST',
+                      body: JSON.stringify({ percent_change: Number(bulkPctModal.pct) }),
+                    });
+                    showToast(`Applied ${bulkPctModal.pct}% change`);
+                    setBulkPctModal(null);
+                    selectRateList(selectedRL);
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to apply percentage');
+                  }
+                }}
+              >
+                <label>
+                  Percentage Change (e.g. 10 for +10%, -10 for -10%)
+                  <input type="number" step="0.5" value={bulkPctModal.pct} onChange={(e) => setBulkPctModal({ pct: e.target.value })} required />
+                </label>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setBulkPctModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Apply % Change</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+        {dupRateModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 440 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Duplicate Rate List</h2>
+                <button type="button" className="small" onClick={() => setDupRateModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  try {
+                    await apiFetch(`/rate-lists/${selectedRL.id}/duplicate`, {
+                      method: 'POST',
+                      body: JSON.stringify({ target_rate_list_id: Number(dupRateModal.targetId) }),
+                    });
+                    showToast('Rate list duplicated');
+                    setDupRateModal(null);
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to duplicate rate list');
+                  }
+                }}
+              >
+                <label>
+                  Copy <strong>{selectedRL?.name}</strong> to Target Rate List
+                  <select value={dupRateModal.targetId} onChange={(e) => setDupRateModal({ targetId: e.target.value })}>
+                    {rateLists.filter((x) => x.id !== selectedRL?.id).map((o) => (
+                      <option key={o.id} value={o.id}>{o.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setDupRateModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Duplicate</button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
       </div>
     );
@@ -712,21 +859,7 @@ export const AccountingModule: React.FC = () => {
           <button
             type="button"
             className="primary"
-            onClick={async () => {
-              const name = prompt('New Package Name (e.g. Executive Health Check):');
-              if (!name) return;
-              const code = prompt('Package Code (e.g. EXEC):', name.slice(0, 5).toUpperCase());
-              if (!code) return;
-              const disc = Number(prompt('Package Discount % (e.g. 15):', '15') || '0');
-              const testsList = await apiFetch<any[]>('/msds/tests');
-              const testIds = testsList.slice(0, 3).map((t) => t.id);
-              await apiFetch('/packages', {
-                method: 'POST',
-                body: JSON.stringify({ name, code, test_ids: testIds, discount_pct: disc }),
-              });
-              showToast(`Package '${name}' created with ${disc}% discount`);
-              apiFetch<any[]>('/packages').then(setPackages);
-            }}
+            onClick={() => setNewPkgModal({ name: '', code: '', discount_pct: '15' })}
           >
             + New Package
           </button>
@@ -803,6 +936,59 @@ export const AccountingModule: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {newPkgModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 440 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>New Health Package</h2>
+                <button type="button" className="small" onClick={() => setNewPkgModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newPkgModal.name.trim() || !newPkgModal.code.trim()) return;
+                  try {
+                    const testsList = await apiFetch<any[]>('/msds/tests');
+                    const testIds = testsList.slice(0, 3).map((t) => t.id);
+                    await apiFetch('/packages', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        name: newPkgModal.name.trim(),
+                        code: newPkgModal.code.trim().toUpperCase(),
+                        test_ids: testIds,
+                        discount_pct: Math.max(0, Number(newPkgModal.discount_pct) || 0),
+                      }),
+                    });
+                    showToast(`Package '${newPkgModal.name.trim()}' created`);
+                    setNewPkgModal(null);
+                    apiFetch<any[]>('/packages').then(setPackages);
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to create package');
+                  }
+                }}
+              >
+                <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 10 }}>
+                  <label>
+                    Package Name *
+                    <input value={newPkgModal.name} onChange={(e) => setNewPkgModal({ ...newPkgModal, name: e.target.value })} placeholder="Executive Health Check" required />
+                  </label>
+                  <label>
+                    Package Code *
+                    <input value={newPkgModal.code} onChange={(e) => setNewPkgModal({ ...newPkgModal, code: e.target.value })} placeholder="EXEC" required />
+                  </label>
+                  <label>
+                    Discount %
+                    <input type="number" min={0} max={100} value={newPkgModal.discount_pct} onChange={(e) => setNewPkgModal({ ...newPkgModal, discount_pct: e.target.value })} />
+                  </label>
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setNewPkgModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Create Package</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -832,16 +1018,7 @@ export const AccountingModule: React.FC = () => {
                       <button
                         type="button"
                         className="small primary"
-                        onClick={async () => {
-                          const amt = prompt(`Pay Doctor Bill for ${d.name} (Pending: Rs ${d.remaining}):`, String(d.remaining || 0));
-                          if (!amt || Number(amt) <= 0) return;
-                          await apiFetch(`/doctor-profit/${d.doctor_id}/pay`, {
-                            method: 'POST',
-                            body: JSON.stringify({ amount: Number(amt) }),
-                          });
-                          showToast(`Recorded Rs ${amt} payment to ${d.name}`);
-                          apiFetch<any[]>('/doctor-profit').then(setDocProfit);
-                        }}
+                        onClick={() => setPayDocModal({ doctor_id: d.doctor_id, name: d.name, remaining: d.remaining || 0, amount: String(d.remaining || 0) })}
                       >
                         Pay Bill
                       </button>
@@ -855,6 +1032,44 @@ export const AccountingModule: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {payDocModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 420 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Pay Doctor Bill</h2>
+                <button type="button" className="small" onClick={() => setPayDocModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const amt = Number(payDocModal.amount);
+                  if (!amt || amt <= 0) return;
+                  try {
+                    await apiFetch(`/doctor-profit/${payDocModal.doctor_id}/pay`, {
+                      method: 'POST',
+                      body: JSON.stringify({ amount: amt }),
+                    });
+                    showToast(`Recorded Rs ${amt} payment to ${payDocModal.name}`);
+                    setPayDocModal(null);
+                    apiFetch<any[]>('/doctor-profit').then(setDocProfit);
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to record payment');
+                  }
+                }}
+              >
+                <p style={{ marginTop: 0, fontSize: 13 }}>Doctor: <strong>{payDocModal.name}</strong> · Pending: <strong>{formatMoney(payDocModal.remaining)}</strong></p>
+                <label>
+                  Payment Amount *
+                  <input type="number" min={1} step="0.01" value={payDocModal.amount} onChange={(e) => setPayDocModal({ ...payDocModal, amount: e.target.value })} required />
+                </label>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setPayDocModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Confirm Payment</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -882,16 +1097,7 @@ export const AccountingModule: React.FC = () => {
                     <button
                       type="button"
                       className="small primary"
-                      onClick={async () => {
-                        const amt = prompt(`Record corporate payment for ${c.name} (Balance: Rs ${c.balance}):`, String(c.balance || 0));
-                        if (!amt || Number(amt) <= 0) return;
-                        await apiFetch(`/corporate-clients/${c.id}/pay`, {
-                          method: 'POST',
-                          body: JSON.stringify({ amount: Number(amt) }),
-                        });
-                        showToast(`Payment recorded for ${c.name}`);
-                        apiFetch<any[]>('/corporate-clients').then(setCorporate);
-                      }}
+                      onClick={() => setCorpPayModal({ id: c.id, name: c.name, balance: c.balance || 0, amount: String(c.balance || 0) })}
                     >
                       + Add Payment
                     </button>
@@ -901,6 +1107,44 @@ export const AccountingModule: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {corpPayModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 420 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Record Corporate Payment</h2>
+                <button type="button" className="small" onClick={() => setCorpPayModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const amt = Number(corpPayModal.amount);
+                  if (!amt || amt <= 0) return;
+                  try {
+                    await apiFetch(`/corporate-clients/${corpPayModal.id}/pay`, {
+                      method: 'POST',
+                      body: JSON.stringify({ amount: amt }),
+                    });
+                    showToast(`Payment recorded for ${corpPayModal.name}`);
+                    setCorpPayModal(null);
+                    apiFetch<any[]>('/corporate-clients').then(setCorporate);
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to record corporate payment');
+                  }
+                }}
+              >
+                <p style={{ marginTop: 0, fontSize: 13 }}>Client: <strong>{corpPayModal.name}</strong> · Balance: <strong>{formatMoney(corpPayModal.balance)}</strong></p>
+                <label>
+                  Amount *
+                  <input type="number" min={1} step="0.01" value={corpPayModal.amount} onChange={(e) => setCorpPayModal({ ...corpPayModal, amount: e.target.value })} required />
+                </label>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setCorpPayModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Record Payment</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -914,7 +1158,7 @@ export const AccountingModule: React.FC = () => {
       { key: 'outstanding', label: 'Outstanding / Dues Report' },
       { key: 'discounts', label: 'Discount & Refund Report' },
       { key: 'test_revenue', label: 'Test-wise Revenue Report' },
-      { key: 'location_collection', label: 'Location-wise Collection Report' },
+      { key: 'location_collection', label: 'Collection Center-wise Collection Report' },
       { key: 'collector_collection', label: 'Collector-wise Collection Report' },
       { key: 'camp_collection', label: 'Camp-wise Collection Report' },
       { key: 'doctor_profit', label: 'Doctor Profit / Ledger Report' },
@@ -935,7 +1179,11 @@ export const AccountingModule: React.FC = () => {
               onChange={(e) => {
                 const k = e.target.value;
                 setReportKey(k);
-                apiFetch<any>(`/accounting/summary?report_key=${k}`).then(setSummary);
+                const qs = new URLSearchParams({ report_key: k });
+                if (summaryFrom) qs.set('date_from', summaryFrom);
+                if (summaryTo) qs.set('date_to', summaryTo);
+                if (summaryLocId) qs.set('location_id', summaryLocId);
+                apiFetch<any>(`/accounting/summary?${qs.toString()}`).then(setSummary);
               }}
             >
               {REPORT_TYPES.map((rt) => (
@@ -951,14 +1199,50 @@ export const AccountingModule: React.FC = () => {
             <button
               type="button"
               className="primary"
-              onClick={() => apiDownload(`/accounting/summary?report_key=${reportKey}&format=xlsx`, `accounting-${reportKey}.xlsx`)}
+              onClick={() => {
+                const qs = new URLSearchParams({ report_key: reportKey, format: 'xlsx' });
+                if (summaryFrom) qs.set('date_from', summaryFrom);
+                if (summaryTo) qs.set('date_to', summaryTo);
+                if (summaryLocId) qs.set('location_id', summaryLocId);
+                apiDownload(`/accounting/summary?${qs.toString()}`, `accounting-${reportKey}.xlsx`);
+              }}
             >
               Export Excel (.xlsx)
             </button>
           </div>
         </div>
-        <div className="panel" style={{ padding: 12 }}>
-          <DatePresetFilter onApply={() => apiFetch<any>(`/accounting/summary?report_key=${reportKey}`).then(setSummary)} />
+        <div className="panel between" style={{ padding: 12, flexWrap: 'wrap', gap: 10 }}>
+          <div className="row" style={{ gap: 8 }}>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>Collection Center:</label>
+            <select
+              value={summaryLocId}
+              onChange={(e) => {
+                const lid = e.target.value;
+                setSummaryLocId(lid);
+                const qs = new URLSearchParams({ report_key: reportKey });
+                if (summaryFrom) qs.set('date_from', summaryFrom);
+                if (summaryTo) qs.set('date_to', summaryTo);
+                if (lid) qs.set('location_id', lid);
+                apiFetch<any>(`/accounting/summary?${qs.toString()}`).then(setSummary);
+              }}
+            >
+              <option value="">All Collection Centers</option>
+              {acctLocations.map((l) => (
+                <option key={l.id} value={l.id}>{l.name}</option>
+              ))}
+            </select>
+          </div>
+          <DatePresetFilter
+            onApply={(from, to) => {
+              setSummaryFrom(from);
+              setSummaryTo(to);
+              const qs = new URLSearchParams({ report_key: reportKey });
+              if (from) qs.set('date_from', from);
+              if (to) qs.set('date_to', to);
+              if (summaryLocId) qs.set('location_id', summaryLocId);
+              apiFetch<any>(`/accounting/summary?${qs.toString()}`).then(setSummary);
+            }}
+          />
         </div>
         <div className="kpis">
           <div className="kpi-card shade-1"><div><div className="kpi-lbl">Total Collected</div><div className="kpi-num">{formatMoney(t.collected)}</div></div></div>
@@ -966,46 +1250,78 @@ export const AccountingModule: React.FC = () => {
           <div className="kpi-card shade-3"><div><div className="kpi-lbl">Discounts</div><div className="kpi-num">{formatMoney(t.discounts)}</div></div></div>
           <div className="kpi-card shade-4"><div><div className="kpi-lbl">Expenses</div><div className="kpi-num">{formatMoney(t.expenses)}</div></div></div>
         </div>
-        <div className="panel">
-          <h3>{REPORT_TYPES.find((r) => r.key === reportKey)?.label || 'Report Details'}</h3>
-          <table>
-            <thead>
-              <tr>
-                {(summary?.columns || ['Item', 'Detail', 'Amount']).map((col: string, i: number) => (
-                  <th key={i}>{col}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {(summary?.rows || []).map((row: any, rIdx: number) => (
-                <tr key={rIdx}>
-                  {Object.keys(row).map((k) => (
-                    <td key={k}>{typeof row[k] === 'number' && !k.endsWith('2') ? row[k].toLocaleString() : row[k]}</td>
+        {reportKey === 'discounts' ? (
+          <>
+            <div className="panel">
+              <h3>Discounts Report</h3>
+              <table>
+                <thead>
+                  <tr><th>Invoice No</th><th>Patient</th><th>Subtotal</th><th>Discount</th><th>Net Total</th><th>Date</th></tr>
+                </thead>
+                <tbody>
+                  {(summary?.discount_rows || summary?.rows || []).map((row: any, rIdx: number) => (
+                    <tr key={rIdx}>
+                      <td><strong>{row.c1}</strong></td>
+                      <td>{row.c2}</td>
+                      <td>{formatMoney(row.c3)}</td>
+                      <td>{formatMoney(row.c4)}</td>
+                      <td>{formatMoney(row.c5)}</td>
+                      <td>{row.c6}</td>
+                    </tr>
+                  ))}
+                  {(summary?.discount_rows || summary?.rows || []).length === 0 && (
+                    <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--muted)', padding: 16 }}>No discounts in this period.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="panel">
+              <h3>Refunds Report</h3>
+              <table>
+                <thead>
+                  <tr><th>Invoice No</th><th>Refund Detail</th><th>Date / Time</th></tr>
+                </thead>
+                <tbody>
+                  {(summary?.refund_rows || []).map((row: any, rIdx: number) => (
+                    <tr key={rIdx}>
+                      <td><strong>{row.c1}</strong></td>
+                      <td><span className="tag crit">{row.c2}</span></td>
+                      <td>{row.c3}</td>
+                    </tr>
+                  ))}
+                  {(summary?.refund_rows || []).length === 0 && (
+                    <tr><td colSpan={3} style={{ textAlign: 'center', color: 'var(--muted)', padding: 16 }}>No refunds in this period.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <div className="panel">
+            <h3>{REPORT_TYPES.find((r) => r.key === reportKey)?.label || 'Report Details'}</h3>
+            <table>
+              <thead>
+                <tr>
+                  {(summary?.columns || ['Item', 'Detail', 'Amount']).map((col: string, i: number) => (
+                    <th key={i}>{col}</th>
                   ))}
                 </tr>
-              ))}
-              {(summary?.rows || []).length === 0 && (
-                <tr><td colSpan={(summary?.columns || [1, 2, 3]).length} style={{ textAlign: 'center', color: 'var(--muted)', padding: 16 }}>No records for this report period.</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <div className="panel">
-          <h2>Recent Expenses</h2>
-          <table>
-            <thead><tr><th>Date</th><th>Category</th><th>Description</th><th className="num-col">Amount</th></tr></thead>
-            <tbody>
-              {(summary?.expenses || []).map((e: any) => (
-                <tr key={e.id}>
-                  <td>{e.expense_date}</td>
-                  <td>{e.category}</td>
-                  <td>{e.description}</td>
-                  <td className="num-col">{formatMoney(e.amount)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {(summary?.rows || []).map((row: any, rIdx: number) => (
+                  <tr key={rIdx}>
+                    {Object.keys(row).map((k) => (
+                      <td key={k}>{typeof row[k] === 'number' && !k.endsWith('2') ? row[k].toLocaleString() : row[k]}</td>
+                    ))}
+                  </tr>
+                ))}
+                {(summary?.rows || []).length === 0 && (
+                  <tr><td colSpan={(summary?.columns || [1, 2, 3]).length} style={{ textAlign: 'center', color: 'var(--muted)', padding: 16 }}>No records for this report period.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     );
   }
@@ -1042,7 +1358,7 @@ export const AccountingModule: React.FC = () => {
               <th>Date / Time</th>
               <th>Patient / Lab No</th>
               <th>Tests</th>
-              <th>Center</th>
+              <th>CC</th>
               <th className="num-col">Total</th>
               <th className="num-col">Paid</th>
               <th className="num-col">Balance</th>
@@ -1081,21 +1397,21 @@ export const AccountingModule: React.FC = () => {
                       <button
                         type="button"
                         className="small primary"
-                        onClick={async () => {
-                          const amt = prompt(`Receive payment for ${i.invoice_number} (Balance: ${i.balance}):`, String(i.balance));
-                          if (!amt) return;
-                          await apiFetch(`/invoices/${i.id}/payments`, {
-                            method: 'POST',
-                            body: JSON.stringify({ amount: Number(amt), method: 'Cash' }),
-                          });
-                          showToast('Payment recorded');
-                          loadInvoices();
-                        }}
+                        onClick={() => setReceiveInvModal({ id: i.id, invoice_number: i.invoice_number, balance: i.balance, amount: String(i.balance), method: 'Cash' })}
                       >
                         Receive
                       </button>
                     )}
-                    <button type="button" className="small" onClick={() => window.print()}>
+                    {i.paid > 0 && i.status !== 'Refunded' && (
+                      <button
+                        type="button"
+                        className="small danger"
+                        onClick={() => setRefundInvModal({ id: i.id, invoice_number: i.invoice_number, paid: i.paid })}
+                      >
+                        Refund
+                      </button>
+                    )}
+                    <button type="button" className="small" onClick={() => setPrintInvModal(i)}>
                       Print Invoice
                     </button>
                   </div>
@@ -1105,6 +1421,123 @@ export const AccountingModule: React.FC = () => {
           </tbody>
         </table>
       </div>
+      {receiveInvModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 420 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Receive Invoice Payment</h2>
+              <button type="button" className="small" onClick={() => setReceiveInvModal(null)}>Close</button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const amt = Number(receiveInvModal.amount);
+                if (!amt || amt <= 0) return;
+                if (amt > Number(receiveInvModal.balance)) {
+                  showToast(`Amount cannot exceed balance (${formatMoney(receiveInvModal.balance)})`);
+                  return;
+                }
+                try {
+                  await apiFetch(`/invoices/${receiveInvModal.id}/payments`, {
+                    method: 'POST',
+                    body: JSON.stringify({ amount: amt, method: receiveInvModal.method }),
+                  });
+                  showToast('Payment recorded');
+                  setReceiveInvModal(null);
+                  loadInvoices();
+                } catch (err: any) {
+                  showToast(err.message || 'Failed to record payment');
+                }
+              }}
+            >
+              <p style={{ marginTop: 0, fontSize: 13 }}>Invoice: <strong>{receiveInvModal.invoice_number}</strong> · Balance: <strong>{formatMoney(receiveInvModal.balance)}</strong></p>
+              <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 10 }}>
+                <label>
+                  Amount *
+                  <input type="number" min={1} max={receiveInvModal.balance} step="0.01" value={receiveInvModal.amount} onChange={(e) => setReceiveInvModal({ ...receiveInvModal, amount: e.target.value })} required />
+                </label>
+                <label>
+                  Payment Method
+                  <select value={receiveInvModal.method} onChange={(e) => setReceiveInvModal({ ...receiveInvModal, method: e.target.value })}>
+                    <option value="Cash">Cash</option>
+                    <option value="Card">Card</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Online">Online</option>
+                  </select>
+                </label>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setReceiveInvModal(null)}>Cancel</button>
+                <button type="submit" className="primary">Receive Payment</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {refundInvModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 420 }}>
+            <h2 style={{ marginTop: 0 }}>Confirm Refund</h2>
+            <p>
+              Refund paid amount (<strong>{formatMoney(refundInvModal.paid)}</strong>) for invoice <strong>{refundInvModal.invoice_number}</strong>?
+            </p>
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" onClick={() => setRefundInvModal(null)}>Cancel</button>
+              <button
+                type="button"
+                className="danger"
+                onClick={async () => {
+                  try {
+                    await apiFetch(`/invoices/${refundInvModal.id}/refund`, { method: 'POST' });
+                    showToast(`Refunded ${refundInvModal.invoice_number}`);
+                    setRefundInvModal(null);
+                    loadInvoices();
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to refund invoice');
+                  }
+                }}
+              >
+                Confirm Refund
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {printInvModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 540 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Patient Invoice — {printInvModal.invoice_number}</h2>
+              <button type="button" className="small" onClick={() => setPrintInvModal(null)}>Close</button>
+            </div>
+            <div id="printable-single-invoice" className="print-target" style={{ padding: 18, border: '1px solid var(--border)', borderRadius: 8, background: '#fff', color: '#111' }}>
+              <div className="between" style={{ borderBottom: '2px solid #111', paddingBottom: 8, marginBottom: 10 }}>
+                <div>
+                  <strong style={{ fontSize: 16 }}>LAB SOFTWARE DIAGNOSTICS</strong>
+                  <div style={{ fontSize: 11.5 }}>{printInvModal.location_name || 'Main Lab'}</div>
+                </div>
+                <span className={`tag ${printInvModal.status === 'Refunded' ? 'crit' : printInvModal.balance <= 0 ? 'green' : 'warn'}`}>
+                  {printInvModal.status === 'Refunded' ? 'Refunded' : printInvModal.balance <= 0 ? 'Received' : 'Pending'}
+                </span>
+              </div>
+              <div style={{ fontSize: 12.5, lineHeight: 1.7 }}>
+                <div><strong>Invoice No:</strong> {printInvModal.invoice_number} · <strong>Date:</strong> {formatDateTime(printInvModal.issued_at)}</div>
+                <div><strong>Patient:</strong> {printInvModal.patient_name} ({printInvModal.mr_number}) · <strong>Lab No:</strong> {printInvModal.lab_number}</div>
+                <div><strong>Tests:</strong> {(printInvModal.tests || []).join(', ') || '—'}</div>
+              </div>
+              <div style={{ borderTop: '1px solid #ddd', marginTop: 10, paddingTop: 10, fontSize: 13 }}>
+                <div className="between"><span>Total</span><strong>{formatMoney(printInvModal.total)}</strong></div>
+                <div className="between"><span>Paid / Received</span><strong>{formatMoney(printInvModal.paid)}</strong></div>
+                <div className="between"><span>Balance Due</span><strong>{formatMoney(printInvModal.balance)}</strong></div>
+              </div>
+            </div>
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button type="button" onClick={() => setPrintInvModal(null)}>Close</button>
+              <button type="button" className="primary" onClick={() => window.print()}>Print Invoice</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

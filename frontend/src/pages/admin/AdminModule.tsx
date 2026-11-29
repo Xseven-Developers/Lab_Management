@@ -39,6 +39,13 @@ export const AdminModule: React.FC = () => {
   const [uPass, setUPass] = useState('');
   const [uRoleId, setURoleId] = useState('');
   const [uLocId, setULocId] = useState('');
+  const [newRuleModal, setNewRuleModal] = useState<{ label: string } | null>(null);
+  const [securityModal, setSecurityModal] = useState<{ id: number; name: string; amount: string } | null>(null);
+  const [resetPassModal, setResetPassModal] = useState<{ id: number; username: string; password: string } | null>(null);
+  const [auditRole, setAuditRole] = useState('');
+  const [auditUser, setAuditUser] = useState('');
+  const [appliedAuditRole, setAppliedAuditRole] = useState('');
+  const [appliedAuditUser, setAppliedAuditUser] = useState('');
 
   const loadCentersAndUsers = () => {
     apiFetch<any[]>('/admin/locations').then(setLocations);
@@ -62,7 +69,11 @@ export const AdminModule: React.FC = () => {
     if (activeSub === 'workflow') apiFetch<any[]>('/admin/workflow-rules').then(setRules);
     if (activeSub === 'numbering') apiFetch<any[]>('/admin/numbering').then(setNumbering);
     if (activeSub === 'reg-fields') apiFetch<any[]>('/admin/registration-fields').then(setRegFields);
-    if (activeSub === 'audit') apiFetch<any[]>('/admin/audit-logs').then(setAuditLogs);
+    if (activeSub === 'audit') {
+      apiFetch<any[]>('/admin/audit-logs').then(setAuditLogs);
+      apiFetch<any[]>('/admin/users').then(setUsers).catch(() => {});
+      apiFetch('/admin/roles').then(setRolesData).catch(() => {});
+    }
     if (activeSub === 'tadmin') apiFetch<any[]>('/admin/platform/laboratories').then(setLabs);
   }, [activeSub]);
 
@@ -187,17 +198,7 @@ export const AdminModule: React.FC = () => {
           <button
             type="button"
             className="primary"
-            onClick={async () => {
-              const label = prompt('New Workflow Rule Description (e.g. Block report release if balance > 0):');
-              if (!label || !label.trim()) return;
-              const rule_key = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 60);
-              const created = await apiFetch<any>('/admin/workflow-rules', {
-                method: 'POST',
-                body: JSON.stringify({ rule_key, label: label.trim(), enabled: true }),
-              });
-              setRules([...rules, created]);
-              showToast('New workflow rule created');
-            }}
+            onClick={() => setNewRuleModal({ label: '' })}
           >
             + New Workflow Rule
           </button>
@@ -218,6 +219,105 @@ export const AdminModule: React.FC = () => {
             </div>
           ))}
         </div>
+        <div className="panel">
+          <h2 style={{ marginTop: 0 }}>Registration Action Buttons &amp; Role Restrictions</h2>
+          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>
+            Control which save/print buttons appear on the Registration Modal and restrict specific roles if needed.
+          </div>
+          {(['save_only', 'save_print_invoice', 'save_print_both', 'print_invoice_only'] as const).map((btnKey) => {
+            const labels: Record<string, string> = {
+              save_only: 'Save Only',
+              save_print_invoice: 'Save & Print Invoice',
+              save_print_both: 'Save, Print Invoice & Barcode',
+              print_invoice_only: 'Print Invoice Only',
+            };
+            const raw = localStorage.getItem('reg_button_config');
+            const cfg = raw ? JSON.parse(raw) : {};
+            const entry = cfg[btnKey] || { enabled: true, restrictedRoles: [] };
+            return (
+              <div key={btnKey} className="between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)', gap: 10, flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={entry.enabled !== false}
+                    onChange={(e) => {
+                      const next = { ...cfg, [btnKey]: { ...entry, enabled: e.target.checked } };
+                      localStorage.setItem('reg_button_config', JSON.stringify(next));
+                      setRules([...rules]);
+                      showToast(`Updated '${labels[btnKey]}' visibility`);
+                    }}
+                  />
+                  {labels[btnKey]}
+                </label>
+                <div className="row" style={{ gap: 6, fontSize: 12 }}>
+                  <span style={{ color: 'var(--muted)' }}>Restrict roles:</span>
+                  {['reception', 'cashier', 'tech'].map((rc) => {
+                    const isRestr = (entry.restrictedRoles || []).includes(rc);
+                    return (
+                      <label key={rc} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <input
+                          type="checkbox"
+                          checked={isRestr}
+                          onChange={(e) => {
+                            const prevR = entry.restrictedRoles || [];
+                            const nextR = e.target.checked ? [...prevR, rc] : prevR.filter((x: string) => x !== rc);
+                            const next = { ...cfg, [btnKey]: { ...entry, restrictedRoles: nextR } };
+                            localStorage.setItem('reg_button_config', JSON.stringify(next));
+                            setRules([...rules]);
+                          }}
+                        />
+                        {rc}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {newRuleModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 460 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>New Workflow Rule</h2>
+                <button type="button" className="small" onClick={() => setNewRuleModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const label = newRuleModal.label.trim();
+                  if (!label) return;
+                  try {
+                    const rule_key = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 60);
+                    const created = await apiFetch<any>('/admin/workflow-rules', {
+                      method: 'POST',
+                      body: JSON.stringify({ rule_key, label, enabled: true }),
+                    });
+                    setRules([...rules, created]);
+                    setNewRuleModal(null);
+                    showToast('New workflow rule created');
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to create rule');
+                  }
+                }}
+              >
+                <label>
+                  Rule Description *
+                  <input
+                    value={newRuleModal.label}
+                    onChange={(e) => setNewRuleModal({ label: e.target.value })}
+                    placeholder="e.g. Block report release if balance > 0"
+                    required
+                  />
+                </label>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setNewRuleModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Create Rule</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -386,14 +486,62 @@ export const AdminModule: React.FC = () => {
   }
 
   if (activeSub === 'audit') {
+    const roleUsers = users.filter((u) => !auditRole || u.role_name === auditRole);
+    const filteredAudit = auditLogs.filter((a) => {
+      if (appliedAuditRole && a.role_name !== appliedAuditRole) return false;
+      if (appliedAuditUser && a.username !== appliedAuditUser) return false;
+      return true;
+    });
     return (
       <div>
-        <h1>Audit Log</h1>
+        <h1>Activity &amp; Audit Log</h1>
+        <div className="panel row" style={{ gap: 10, flexWrap: 'wrap', padding: 12 }}>
+          <select
+            value={auditRole}
+            onChange={(e) => {
+              setAuditRole(e.target.value);
+              setAuditUser('');
+            }}
+            style={{ minWidth: 180 }}
+          >
+            <option value="">All Roles</option>
+            {(rolesData.roles || []).map((r: any) => (
+              <option key={r.id} value={r.name}>{r.name}</option>
+            ))}
+          </select>
+          <select value={auditUser} onChange={(e) => setAuditUser(e.target.value)} style={{ minWidth: 200 }}>
+            <option value="">All Employees / Users</option>
+            {roleUsers.map((u) => (
+              <option key={u.id} value={u.username}>{u.full_name} ({u.username})</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              setAppliedAuditRole(auditRole);
+              setAppliedAuditUser(auditUser);
+            }}
+          >
+            Apply
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAuditRole('');
+              setAuditUser('');
+              setAppliedAuditRole('');
+              setAppliedAuditUser('');
+            }}
+          >
+            Reset
+          </button>
+        </div>
         <div className="panel">
           <table>
             <thead><tr><th>Time</th><th>User</th><th>Role</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead>
             <tbody>
-              {auditLogs.map((a) => (
+              {filteredAudit.map((a) => (
                 <tr key={a.id}>
                   <td>{formatDateTime(a.at)}</td>
                   <td><strong>{a.username}</strong></td>
@@ -512,7 +660,7 @@ export const AdminModule: React.FC = () => {
     ];
     return (
       <div>
-        <h1>Main Center Settings</h1>
+        <h1>Main Collection Center Settings</h1>
         <div className="sub">Configure laboratory name, currency, dashboard cards &amp; WhatsApp message templates</div>
         <div className="panel">
           <h3>Laboratory Profile &amp; Currency</h3>
@@ -636,7 +784,7 @@ export const AdminModule: React.FC = () => {
   // Default: Centers & Logins
   return (
     <div>
-      <h1>Centers & Logins</h1>
+      <h1>Collection Centers &amp; Logins</h1>
       <div className="sub">Unified locations with exclusive collection-center logins</div>
       <div className="panel">
         <h2>Locations & CC Security Deposit ({locations.length})</h2>
@@ -650,7 +798,27 @@ export const AdminModule: React.FC = () => {
               <tr key={l.id}>
                 <td><strong>{l.code}</strong></td>
                 <td>{l.name}</td>
-                <td>{l.payment_type}</td>
+                <td>
+                  <select
+                    value={l.payment_type}
+                    onChange={async (e) => {
+                      await apiFetch(`/admin/locations/${l.id}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ payment_type: e.target.value, security_amount: l.security_amount, is_active: l.is_active }),
+                      });
+                      showToast(`Payment type updated for ${l.name}`);
+                      loadCentersAndUsers();
+                    }}
+                    style={{ minHeight: 30, fontSize: 12 }}
+                  >
+                    <option>Main Lab</option>
+                    <option>Lab Owned (With Bill)</option>
+                    <option>Lab Owned (Without Bill)</option>
+                    <option>Cash</option>
+                    <option>Credit</option>
+                    <option>Prepaid Security</option>
+                  </select>
+                </td>
                 <td className="num-col">{l.outstanding ?? 0}</td>
                 <td className="num-col">{l.security_amount !== null && l.security_amount !== undefined ? l.security_amount : 'Unlimited'}</td>
                 <td><span className={`tag ${l.is_active ? 'green' : 'crit'}`}>{l.is_active ? 'Active' : 'Disabled'}</span></td>
@@ -660,16 +828,13 @@ export const AdminModule: React.FC = () => {
                       <button
                         type="button"
                         className="small"
-                        onClick={async () => {
-                          const val = prompt(`Set Security Amount for ${l.name} (leave blank for Unlimited):`, l.security_amount !== null ? String(l.security_amount) : '');
-                          if (val === null) return;
-                          await apiFetch(`/admin/locations/${l.id}`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({ security_amount: val.trim() === '' ? null : Number(val), is_active: true }),
-                          });
-                          showToast(`Updated security for ${l.name}`);
-                          loadCentersAndUsers();
-                        }}
+                        onClick={() =>
+                          setSecurityModal({
+                            id: l.id,
+                            name: l.name,
+                            amount: l.security_amount !== null && l.security_amount !== undefined ? String(l.security_amount) : '',
+                          })
+                        }
                       >
                         Set Security
                       </button>
@@ -706,7 +871,7 @@ export const AdminModule: React.FC = () => {
           </button>
         </div>
         <table>
-          <thead><tr><th>Username</th><th>Full Name</th><th>Role</th><th>Center Scope</th><th>Status</th><th>Last Login</th><th>Security Controls</th></tr></thead>
+          <thead><tr><th>Username</th><th>Full Name</th><th>Role</th><th>CC Scope</th><th>Status</th><th>Last Login</th><th>Security Controls</th></tr></thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
@@ -721,15 +886,7 @@ export const AdminModule: React.FC = () => {
                     <button
                       type="button"
                       className="small"
-                      onClick={async () => {
-                        const np = prompt(`Reset password for ${u.username}:`);
-                        if (!np) return;
-                        await apiFetch(`/admin/users/${u.id}/reset-password`, {
-                          method: 'POST',
-                          body: JSON.stringify({ new_password: np }),
-                        });
-                        showToast(`Password reset for ${u.username}`);
-                      }}
+                      onClick={() => setResetPassModal({ id: u.id, username: u.username, password: '' })}
                     >
                       Reset Password
                     </button>
@@ -770,7 +927,7 @@ export const AdminModule: React.FC = () => {
                 ))}
               </select>
               <select value={uLocId} onChange={(e) => setULocId(e.target.value)}>
-                <option value="">All Centers (Super Admin only)</option>
+                <option value="">All Collection Centers (Super Admin only)</option>
                 {locations.map((l) => (
                   <option key={l.id} value={l.id}>{l.name}</option>
                 ))}
@@ -811,6 +968,91 @@ export const AdminModule: React.FC = () => {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {securityModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 440 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Set CC Security Deposit</h2>
+              <button type="button" className="small" onClick={() => setSecurityModal(null)}>Close</button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  const val = securityModal.amount.trim();
+                  await apiFetch(`/admin/locations/${securityModal.id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ security_amount: val === '' ? null : Math.max(0, Number(val)), is_active: true }),
+                  });
+                  showToast(`Updated security for ${securityModal.name}`);
+                  setSecurityModal(null);
+                  loadCentersAndUsers();
+                } catch (err: any) {
+                  showToast(err.message || 'Failed to update security');
+                }
+              }}
+            >
+              <label>
+                Security Amount for {securityModal.name} (leave blank for Unlimited)
+                <input
+                  type="number"
+                  min={0}
+                  value={securityModal.amount}
+                  onChange={(e) => setSecurityModal({ ...securityModal, amount: e.target.value })}
+                  placeholder="Unlimited"
+                />
+              </label>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setSecurityModal(null)}>Cancel</button>
+                <button type="submit" className="primary">Save Security</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {resetPassModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 420 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Reset Password</h2>
+              <button type="button" className="small" onClick={() => setResetPassModal(null)}>Close</button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!resetPassModal.password.trim()) return;
+                try {
+                  await apiFetch(`/admin/users/${resetPassModal.id}/reset-password`, {
+                    method: 'POST',
+                    body: JSON.stringify({ new_password: resetPassModal.password }),
+                  });
+                  showToast(`Password reset for ${resetPassModal.username}`);
+                  setResetPassModal(null);
+                } catch (err: any) {
+                  showToast(err.message || 'Failed to reset password');
+                }
+              }}
+            >
+              <label>
+                New Password for <strong>{resetPassModal.username}</strong> *
+                <input
+                  type="password"
+                  value={resetPassModal.password}
+                  onChange={(e) => setResetPassModal({ ...resetPassModal, password: e.target.value })}
+                  placeholder="Enter new password"
+                  required
+                />
+              </label>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setResetPassModal(null)}>Cancel</button>
+                <button type="submit" className="primary">Reset Password</button>
+              </div>
+            </form>
           </div>
         </div>
       )}

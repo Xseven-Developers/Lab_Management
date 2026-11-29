@@ -1,5 +1,5 @@
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
@@ -8,6 +8,16 @@ from app.db.seed import seed_database
 from app.api import auth, dashboard, patients, samples, results, accounting, stock, qc, msds, admin
 
 app = FastAPI(title=settings.APP_NAME, version="5.1.0")
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
 
 os.makedirs("uploads/logos", exist_ok=True)
 os.makedirs("uploads/patients", exist_ok=True)

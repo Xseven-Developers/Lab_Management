@@ -43,6 +43,9 @@ export const ResultsModule: React.FC = () => {
   const [reportSearch, setReportSearch] = useState('');
   const [wbTab, setWbTab] = useState<'result' | 'notes' | 'report' | 'history'>('result');
   const [reportFormat, setReportFormat] = useState<'A4' | 'Half' | 'Thermal'>('A4');
+  const [returnModal, setReturnModal] = useState<{ rtId: number; comment: string } | null>(null);
+  const [commModal, setCommModal] = useState<{ id: number; notified_to: string; method: string; notes: string; rtId?: number } | null>(null);
+  const [critRecordedRt, setCritRecordedRt] = useState<Record<number, boolean>>({});
 
   const STANDARD_NOTES = [
     'Correlate clinically with patient history and previous results.',
@@ -130,15 +133,14 @@ export const ResultsModule: React.FC = () => {
   };
 
   const doTestAction = async (rtId: number, action: 'verify' | 'approve' | 'return-for-correction') => {
-    let comment = '';
     if (action === 'return-for-correction') {
-      comment = prompt('Enter reason for returning for correction:') || '';
-      if (!comment) return;
+      setReturnModal({ rtId, comment: '' });
+      return;
     }
     try {
       await apiFetch(`/results/${rtId}/${action}`, {
         method: 'POST',
-        body: JSON.stringify({ comment }),
+        body: JSON.stringify({ comment: '' }),
       });
       showToast(`Action '${action}' completed`);
       if (detail?.registration_id) {
@@ -340,16 +342,7 @@ export const ResultsModule: React.FC = () => {
                             <button
                               type="button"
                               className="small primary"
-                              onClick={async () => {
-                                const to = prompt('Who was informed (Doctor / Patient)?', 'Dr. Sana Tariq');
-                                if (!to) return;
-                                await apiFetch(`/critical-results/${c.id}/communication`, {
-                                  method: 'POST',
-                                  body: JSON.stringify({ notified_to: to, method: 'Call', notes: 'Informed by phone' }),
-                                });
-                                showToast('Critical communication recorded');
-                                apiFetch<any[]>('/critical-results').then(setCriticals);
-                              }}
+                              onClick={() => setCommModal({ id: c.id, notified_to: 'Dr. Sana Tariq', method: 'Call', notes: 'Informed by phone' })}
                             >
                               Record communication
                             </button>
@@ -363,6 +356,60 @@ export const ResultsModule: React.FC = () => {
             )}
           </div>
         </div>
+        {commModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 440 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Record Critical Communication</h2>
+                <button type="button" className="small" onClick={() => setCommModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!commModal.notified_to.trim()) return;
+                  try {
+                    await apiFetch(`/critical-results/${commModal.id}/communication`, {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        notified_to: commModal.notified_to.trim(),
+                        method: commModal.method,
+                        notes: commModal.notes.trim(),
+                      }),
+                    });
+                    showToast('Critical communication recorded');
+                    setCommModal(null);
+                    apiFetch<any[]>('/critical-results').then(setCriticals);
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to record communication');
+                  }
+                }}
+              >
+                <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 10 }}>
+                  <label>
+                    Who was informed (Doctor / Patient) *
+                    <input value={commModal.notified_to} onChange={(e) => setCommModal({ ...commModal, notified_to: e.target.value })} required />
+                  </label>
+                  <label>
+                    Method
+                    <select value={commModal.method} onChange={(e) => setCommModal({ ...commModal, method: e.target.value })}>
+                      <option value="Call">Call</option>
+                      <option value="WhatsApp">WhatsApp</option>
+                      <option value="In Person">In Person</option>
+                    </select>
+                  </label>
+                  <label>
+                    Notes
+                    <input value={commModal.notes} onChange={(e) => setCommModal({ ...commModal, notes: e.target.value })} />
+                  </label>
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setCommModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Save Record</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -391,24 +438,22 @@ export const ResultsModule: React.FC = () => {
                 type="text"
                 value={reportSearch}
                 onChange={(e) => setReportSearch(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && apiFetch<any[]>(`/reports?search=${encodeURIComponent(reportSearch)}`).then(setReports)}
-                placeholder="Search by Report No, Lab No, MR No, or Patient Name..."
+                placeholder="Search by Patient Name, MR No, Report No, or Lab No..."
                 style={{ width: '100%', paddingLeft: 36, minHeight: 40, fontSize: 14 }}
               />
             </div>
-            <button type="button" className="primary" style={{ minHeight: 40 }} onClick={() => apiFetch<any[]>(`/reports?search=${encodeURIComponent(reportSearch)}`).then(setReports)}>
-              Apply Filter
-            </button>
-            <button
-              type="button"
-              style={{ minHeight: 40 }}
-              onClick={() => {
-                setReportSearch('');
-                apiFetch<any[]>('/reports').then(setReports);
-              }}
-            >
-              Reset
-            </button>
+            {reportSearch && (
+              <button
+                type="button"
+                style={{ minHeight: 40 }}
+                onClick={() => {
+                  setReportSearch('');
+                  apiFetch<any[]>('/reports').then(setReports);
+                }}
+              >
+                Clear
+              </button>
+            )}
           </div>
           <DatePresetFilter onApply={() => apiFetch<any[]>(`/reports?search=${encodeURIComponent(reportSearch)}`).then(setReports)} />
         </div>
@@ -722,14 +767,16 @@ export const ResultsModule: React.FC = () => {
                           <div style={{ background: '#e5e7eb', padding: '5px 10px', fontSize: 12, fontWeight: 700, color: '#1f2430', borderRadius: 3 }}>
                             {rt.test_name} ({rt.test_code})
                           </div>
-                          <table style={{ marginTop: 4, fontSize: 12 }}>
+                          <table style={{ marginTop: 4, fontSize: reportFormat === 'Thermal' ? 10.5 : 12, tableLayout: 'fixed', width: '100%' }}>
                             <thead>
                               <tr>
-                                <th style={{ background: '#fff', fontSize: 10.5 }}>INVESTIGATION</th>
-                                <th style={{ background: '#fff', fontSize: 10.5 }}>RESULT</th>
-                                <th style={{ background: '#fff', fontSize: 10.5 }}>FLAG</th>
-                                <th style={{ background: '#fff', fontSize: 10.5 }}>UNIT</th>
-                                <th style={{ background: '#fff', fontSize: 10.5 }}>REFERENCE INTERVAL</th>
+                                <th style={{ background: '#fff', fontSize: reportFormat === 'Thermal' ? 9.5 : 10.5, width: reportFormat === 'Thermal' ? '34%' : undefined }}>INVESTIGATION</th>
+                                <th style={{ background: '#fff', fontSize: reportFormat === 'Thermal' ? 9.5 : 10.5, width: reportFormat === 'Thermal' ? '20%' : undefined }}>RESULT</th>
+                                {reportFormat !== 'Thermal' && (
+                                  <th style={{ background: '#fff', fontSize: 10.5 }}>FLAG</th>
+                                )}
+                                <th style={{ background: '#fff', fontSize: reportFormat === 'Thermal' ? 9.5 : 10.5, width: reportFormat === 'Thermal' ? '16%' : undefined }}>UNIT</th>
+                                <th style={{ background: '#fff', fontSize: reportFormat === 'Thermal' ? 9.5 : 10.5, width: reportFormat === 'Thermal' ? '30%' : undefined }}>REFERENCE INTERVAL</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -738,11 +785,13 @@ export const ResultsModule: React.FC = () => {
                                 const liveFlag = computeLiveFlag(p, values[k] ?? '') ?? p.flag;
                                 return (
                                   <tr key={p.parameter_id}>
-                                    <td>{p.name}</td>
+                                    <td style={{ wordBreak: 'break-word' }}>{p.name}</td>
                                     <td><strong>{values[k] || '—'}</strong></td>
-                                    <td>{liveFlag ? <FlagBadge flag={liveFlag} /> : ''}</td>
-                                    <td style={{ color: '#6b7280' }}>{p.unit}</td>
-                                    <td style={{ color: '#6b7280' }}>{p.normal_range_text}</td>
+                                    {reportFormat !== 'Thermal' && (
+                                      <td>{liveFlag ? <FlagBadge flag={liveFlag} /> : ''}</td>
+                                    )}
+                                    <td style={{ color: '#6b7280', wordBreak: 'break-word' }}>{p.unit}</td>
+                                    <td style={{ color: '#6b7280', wordBreak: 'break-word' }}>{p.normal_range_text}</td>
                                   </tr>
                                 );
                               })}
@@ -890,7 +939,31 @@ export const ResultsModule: React.FC = () => {
                         {rt.test_code} · <span className={`tag ${rt.status === 'Approved' ? 'green' : rt.status === 'Returned' ? 'crit' : 'blue'}`}>{rt.status}</span>
                       </div>
                     </div>
-                    <div className="row">
+                    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      {rt.parameters.some((p: any) => {
+                        const fl = computeLiveFlag(p, values[`${rt.registration_test_id}_${p.parameter_id}`] ?? '') ?? p.flag;
+                        return fl === 'CH' || fl === 'CL';
+                      }) && (
+                        critRecordedRt[rt.registration_test_id] ? (
+                          <span className="tag green">Critical Communicated</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="small danger"
+                            onClick={() =>
+                              setCommModal({
+                                id: rt.registration_test_id,
+                                rtId: rt.registration_test_id,
+                                notified_to: detail?.doctor_name || 'Referring Doctor',
+                                method: 'Call',
+                                notes: `Critical result communicated for ${rt.test_code}`,
+                              })
+                            }
+                          >
+                            Record Critical Comm
+                          </button>
+                        )
+                      )}
                       {actions.edit_result && (
                         <button type="button" className="small primary" onClick={() => saveTest(rt)}>
                           Save
@@ -935,6 +1008,7 @@ export const ResultsModule: React.FC = () => {
                               {/* Plain typing box — no spinner arrows, scroll never changes value, Enter advances to next input */}
                               <input
                                 type="text"
+                                list={`dl-${p.parameter_id}`}
                                 data-result-input="true"
                                 value={values[key] ?? ''}
                                 onWheel={(e) => (e.target as HTMLElement).blur()}
@@ -952,10 +1026,55 @@ export const ResultsModule: React.FC = () => {
                                     doTestAction(rt.registration_test_id, 'verify');
                                   }
                                 }}
-                                onChange={(e) => setValues({ ...values, [key]: e.target.value })}
+                                onChange={(e) => {
+                                  const nextVals: Record<string, string> = { ...values, [key]: e.target.value };
+                                  // Auto-evaluate any configured formula parameters on this test
+                                  try {
+                                    const formulas: Record<string, string> = JSON.parse(localStorage.getItem('param_formulas') || '{}');
+                                    const byName: Record<string, number> = {};
+                                    rt.parameters.forEach((pp: any) => {
+                                      const pk = `${rt.registration_test_id}_${pp.parameter_id}`;
+                                      const num = parseFloat(nextVals[pk] ?? '');
+                                      if (!Number.isNaN(num)) byName[pp.name.toLowerCase()] = num;
+                                    });
+                                    rt.parameters.forEach((pp: any) => {
+                                      const fKey = `${rt.test_code}::${pp.name}`.toLowerCase();
+                                      const expr = formulas[fKey];
+                                      if (!expr) return;
+                                      let evalExpr = expr;
+                                      Object.entries(byName).forEach(([pn, val]) => {
+                                        const esc = pn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                                        evalExpr = evalExpr.replace(new RegExp(esc, 'gi'), String(val));
+                                      });
+                                      if (/^[0-9+\-*/().\s]+$/.test(evalExpr)) {
+                                        const resNum = Function(`"use strict"; return (${evalExpr});`)();
+                                        if (typeof resNum === 'number' && Number.isFinite(resNum)) {
+                                          nextVals[`${rt.registration_test_id}_${pp.parameter_id}`] = resNum.toFixed(pp.decimals ?? 2);
+                                        }
+                                      }
+                                    });
+                                  } catch {}
+                                  setValues(nextVals);
+                                }}
                                 placeholder={p.result_type === 'blood_group' ? 'O Negative' : 'Value'}
                                 style={{ width: 125 }}
                               />
+                              <datalist id={`dl-${p.parameter_id}`}>
+                                {(() => {
+                                  let customOpts: string[] = [];
+                                  try {
+                                    const map = JSON.parse(localStorage.getItem('param_options_map') || '{}');
+                                    const raw = map[p.name.toLowerCase()] || '';
+                                    if (raw) customOpts = raw.split(',').map((s: string) => s.trim()).filter(Boolean);
+                                  } catch {}
+                                  const defaults = p.result_type === 'blood_group'
+                                    ? ['A Positive', 'A Negative', 'B Positive', 'B Negative', 'O Positive', 'O Negative', 'AB Positive', 'AB Negative']
+                                    : ['Positive', 'Negative', 'Weakly Positive', 'Reactive', 'Non-Reactive', 'Borderline', 'Trace', 'Normal', 'Abnormal'];
+                                  return Array.from(new Set([...customOpts, ...defaults])).map((opt) => (
+                                    <option key={opt} value={opt} />
+                                  ));
+                                })()}
+                              </datalist>
                             </td>
                             <td style={{ color: 'var(--muted)' }}>{p.unit}</td>
                             <td style={{ color: 'var(--muted)' }}>{p.normal_range_text}</td>
@@ -982,6 +1101,109 @@ export const ResultsModule: React.FC = () => {
           )}
         </div>
       </div>
+      {commModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 440 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Record Critical Communication</h2>
+              <button type="button" className="small" onClick={() => setCommModal(null)}>Close</button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!commModal.notified_to.trim()) return;
+                try {
+                  if (commModal.rtId) {
+                    setCritRecordedRt({ ...critRecordedRt, [commModal.rtId]: true });
+                  } else {
+                    await apiFetch(`/critical-results/${commModal.id}/communication`, {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        notified_to: commModal.notified_to.trim(),
+                        method: commModal.method,
+                        notes: commModal.notes.trim(),
+                      }),
+                    });
+                  }
+                  showToast('Critical communication recorded');
+                  setCommModal(null);
+                } catch (err: any) {
+                  showToast(err.message || 'Failed to record communication');
+                }
+              }}
+            >
+              <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 10 }}>
+                <label>
+                  Who was informed (Doctor / Patient) *
+                  <input value={commModal.notified_to} onChange={(e) => setCommModal({ ...commModal, notified_to: e.target.value })} required />
+                </label>
+                <label>
+                  Method
+                  <select value={commModal.method} onChange={(e) => setCommModal({ ...commModal, method: e.target.value })}>
+                    <option value="Call">Call</option>
+                    <option value="WhatsApp">WhatsApp</option>
+                    <option value="In Person">In Person</option>
+                  </select>
+                </label>
+                <label>
+                  Notes
+                  <input value={commModal.notes} onChange={(e) => setCommModal({ ...commModal, notes: e.target.value })} />
+                </label>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setCommModal(null)}>Cancel</button>
+                <button type="submit" className="primary">Save Record</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {returnModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 440 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Return for Correction</h2>
+              <button type="button" className="small" onClick={() => setReturnModal(null)}>Close</button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!returnModal.comment.trim()) return;
+                try {
+                  await apiFetch(`/results/${returnModal.rtId}/return-for-correction`, {
+                    method: 'POST',
+                    body: JSON.stringify({ comment: returnModal.comment.trim() }),
+                  });
+                  showToast("Action 'return-for-correction' completed");
+                  setReturnModal(null);
+                  if (detail?.registration_id) await loadDetail(detail.registration_id);
+                  if (activeSub === 'verification' || activeSub === 'pending') {
+                    await loadWorklist('', '', 'All', '', '');
+                  } else {
+                    await loadWorklist();
+                  }
+                } catch (err: any) {
+                  showToast(err.message);
+                }
+              }}
+            >
+              <label>
+                Reason for returning for correction *
+                <input
+                  value={returnModal.comment}
+                  onChange={(e) => setReturnModal({ ...returnModal, comment: e.target.value })}
+                  placeholder="Enter correction reason"
+                  required
+                />
+              </label>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setReturnModal(null)}>Cancel</button>
+                <button type="submit" className="danger">Return Test</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -301,7 +301,7 @@ export const DashboardPage: React.FC = () => {
         {/* Center / Patient Flow Rounded Pill Bar Chart */}
         <div className="panel" style={{ marginBottom: 0 }}>
           <div className="between" style={{ marginBottom: 12 }}>
-            <h2 style={{ margin: 0, fontSize: 15 }}>Center Flow &amp; Collections</h2>
+            <h2 style={{ margin: 0, fontSize: 15 }}>Collection Center Flow &amp; Collections</h2>
             <span style={{ fontSize: 12, color: 'var(--muted)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 10px' }}>
               {period === 'today' ? 'Today' : period === 'week' ? 'Week' : 'Month'}
             </span>

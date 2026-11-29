@@ -269,6 +269,8 @@ def update_camp(camp_id: int, payload: CampCreate, user: User = Depends(get_curr
     camp = db.query(Camp).filter(Camp.id == camp_id, Camp.lab_id == user.lab_id).first()
     if not camp:
         raise HTTPException(status_code=404, detail="Camp not found")
+    if camp.status == "Completed":
+        raise HTTPException(status_code=400, detail="Completed camps cannot be edited")
     camp.name = payload.name.strip()
     camp.camp_date = date.fromisoformat(payload.camp_date)
     camp.venue = payload.venue
