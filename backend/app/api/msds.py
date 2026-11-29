@@ -4,6 +4,7 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 import openpyxl
 from app.db.session import get_db
@@ -25,6 +26,11 @@ def list_tests(
 ):
     q = db.query(Test).filter(Test.lab_id == user.lab_id, Test.deleted_at.is_(None))
     tests = q.order_by(Test.code.asc()).all()
+    counts = dict(
+        db.query(TestParameter.test_id, func.count(TestParameter.id))
+        .group_by(TestParameter.test_id)
+        .all()
+    )
     out = []
     for t in tests:
         if search:
@@ -43,6 +49,7 @@ def list_tests(
             "tat_hours": t.tat_hours,
             "base_rate": float(t.base_rate),
             "is_active": t.is_active,
+            "param_count": counts.get(t.id, 0),
         })
     return out
 
@@ -93,33 +100,246 @@ def get_test_detail(test_id: int, user: User = Depends(get_current_user), db: Se
     }
 
 
+class TestParamItemIn(BaseModel):
+    parameter_id: Optional[int] = None
+    name: str
+    unit: str = ""
+    result_type: str = "numeric"
+    decimals: int = 2
+    sex: str = "All"
+    age_from: int = 0
+    age_to: int = 120
+    normal_low: Optional[float] = None
+    normal_high: Optional[float] = None
+    critical_low: Optional[float] = None
+    critical_high: Optional[float] = None
+    range_text: Optional[str] = None
+
+
 class TestCreate(BaseModel):
     code: str
     name: str
+    category_name: Optional[str] = None
     sample_type: str = "Serum"
     container: str = "SST (Yellow)"
+    method: str = ""
     tat_hours: int = 6
     base_rate: float = 500.0
+    is_active: bool = True
+    parameters: Optional[List[TestParamItemIn]] = None
+
+
+def _resolve_category(db: Session, lab_id: int, category_name: Optional[str]) -> Optional[int]:
+    if category_name and category_name.strip():
+        cname = category_name.strip()
+        cat = db.query(TestCategory).filter(TestCategory.lab_id == lab_id, TestCategory.name.ilike(cname)).first()
+        if not cat:
+            cat = TestCategory(lab_id=lab_id, name=cname)
+            db.add(cat)
+            db.flush()
+        return cat.id
+    cat = db.query(TestCategory).filter(TestCategory.lab_id == lab_id).first()
+    return cat.id if cat else None
+
+
+def _sync_test_parameters(db: Session, lab_id: int, test_id: int, items: List[TestParamItemIn]):
+    db.query(TestParameter).filter(TestParameter.test_id == test_id).delete()
+    for idx, item in enumerate(items, start=1):
+        if not item.name.strip():
+            continue
+        p = None
+        if item.parameter_id:
+            p = db.query(Parameter).filter(Parameter.id == item.parameter_id, Parameter.lab_id == lab_id).first()
+        if not p:
+            p = Parameter(
+                lab_id=lab_id,
+                name=item.name.strip(),
+                unit=item.unit.strip(),
+                result_type=item.result_type or "numeric",
+                decimals=item.decimals,
+                is_active=True,
+            )
+            db.add(p)
+            db.flush()
+        else:
+            p.name = item.name.strip()
+            p.unit = item.unit.strip()
+            p.result_type = item.result_type or "numeric"
+            p.decimals = item.decimals
+        db.add(TestParameter(test_id=test_id, parameter_id=p.id, sort_order=idx))
+        rr = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).first()
+        r_text = item.range_text
+        if not r_text and item.normal_low is not None and item.normal_high is not None:
+            r_text = f"{item.normal_low} – {item.normal_high}"
+        if rr:
+            rr.sex = item.sex or "All"
+            rr.age_from = item.age_from
+            rr.age_to = item.age_to
+            rr.normal_low = Decimal(str(item.normal_low)) if item.normal_low is not None else None
+            rr.normal_high = Decimal(str(item.normal_high)) if item.normal_high is not None else None
+            rr.critical_low = Decimal(str(item.critical_low)) if item.critical_low is not None else None
+            rr.critical_high = Decimal(str(item.critical_high)) if item.critical_high is not None else None
+            rr.range_text = r_text
+        else:
+            db.add(ReferenceRange(
+                lab_id=lab_id,
+                parameter_id=p.id,
+                sex=item.sex or "All",
+                age_from=item.age_from,
+                age_to=item.age_to,
+                normal_low=Decimal(str(item.normal_low)) if item.normal_low is not None else None,
+                normal_high=Decimal(str(item.normal_high)) if item.normal_high is not None else None,
+                critical_low=Decimal(str(item.critical_low)) if item.critical_low is not None else None,
+                critical_high=Decimal(str(item.critical_high)) if item.critical_high is not None else None,
+                range_text=r_text,
+            ))
 
 
 @router.post("/tests")
 def create_test(payload: TestCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    cat = db.query(TestCategory).filter(TestCategory.lab_id == user.lab_id).first()
+    if payload.base_rate < 0 or payload.tat_hours < 0:
+        raise HTTPException(status_code=400, detail="Base rate and TAT cannot be negative")
+    code_up = payload.code.strip().upper()
+    if db.query(Test).filter(Test.lab_id == user.lab_id, Test.code == code_up, Test.deleted_at.is_(None)).first():
+        raise HTTPException(status_code=400, detail=f"Test code '{code_up}' already exists")
+    cat_id = _resolve_category(db, user.lab_id, payload.category_name)
     t = Test(
         lab_id=user.lab_id,
-        code=payload.code.strip().upper(),
+        code=code_up,
         name=payload.name.strip(),
-        category_id=cat.id if cat else None,
+        category_id=cat_id,
         sample_type=payload.sample_type,
         container=payload.container,
+        method=payload.method,
         tat_hours=payload.tat_hours,
         base_rate=Decimal(str(payload.base_rate)),
+        is_active=payload.is_active,
     )
     db.add(t)
+    db.flush()
+    if payload.parameters:
+        _sync_test_parameters(db, user.lab_id, t.id, payload.parameters)
     write_audit(db, user, "CREATE_TEST", "test", t.code)
     db.commit()
     db.refresh(t)
     return {"id": t.id, "code": t.code}
+
+
+class TestUpdateIn(BaseModel):
+    name: Optional[str] = None
+    category_name: Optional[str] = None
+    sample_type: Optional[str] = None
+    container: Optional[str] = None
+    method: Optional[str] = None
+    tat_hours: Optional[int] = None
+    base_rate: Optional[float] = None
+    is_active: Optional[bool] = None
+    parameters: Optional[List[TestParamItemIn]] = None
+
+
+@router.put("/tests/{test_id}")
+def update_test(test_id: int, payload: TestUpdateIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    t = db.query(Test).filter(Test.id == test_id, Test.lab_id == user.lab_id, Test.deleted_at.is_(None)).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="Test not found")
+    if payload.base_rate is not None and payload.base_rate < 0:
+        raise HTTPException(status_code=400, detail="Base rate cannot be negative")
+    if payload.tat_hours is not None and payload.tat_hours < 0:
+        raise HTTPException(status_code=400, detail="TAT cannot be negative")
+    if payload.name is not None:
+        t.name = payload.name.strip()
+    if payload.category_name is not None:
+        t.category_id = _resolve_category(db, user.lab_id, payload.category_name)
+    if payload.sample_type is not None:
+        t.sample_type = payload.sample_type
+    if payload.container is not None:
+        t.container = payload.container
+    if payload.method is not None:
+        t.method = payload.method
+    if payload.tat_hours is not None:
+        t.tat_hours = payload.tat_hours
+    if payload.base_rate is not None:
+        t.base_rate = Decimal(str(payload.base_rate))
+    if payload.is_active is not None:
+        t.is_active = payload.is_active
+    if payload.parameters is not None:
+        _sync_test_parameters(db, user.lab_id, t.id, payload.parameters)
+    write_audit(db, user, "UPDATE_TEST", "test", t.code)
+    db.commit()
+    return {"updated": True, "id": t.id}
+
+
+@router.post("/tests/{test_id}/duplicate")
+def duplicate_test(test_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    src = db.query(Test).filter(Test.id == test_id, Test.lab_id == user.lab_id, Test.deleted_at.is_(None)).first()
+    if not src:
+        raise HTTPException(status_code=404, detail="Test not found")
+    suffix = 1
+    new_code = f"{src.code}_COPY"
+    while db.query(Test).filter(Test.lab_id == user.lab_id, Test.code == new_code).first():
+        suffix += 1
+        new_code = f"{src.code}_COPY{suffix}"
+    copy_t = Test(
+        lab_id=user.lab_id,
+        code=new_code,
+        name=f"{src.name} (Copy)",
+        category_id=src.category_id,
+        sample_type=src.sample_type,
+        container=src.container,
+        method=src.method,
+        tat_hours=src.tat_hours,
+        base_rate=src.base_rate,
+        is_active=src.is_active,
+    )
+    db.add(copy_t)
+    db.flush()
+    for tp in db.query(TestParameter).filter(TestParameter.test_id == src.id).all():
+        db.add(TestParameter(test_id=copy_t.id, parameter_id=tp.parameter_id, sort_order=tp.sort_order))
+    write_audit(db, user, "DUPLICATE_TEST", "test", new_code)
+    db.commit()
+    db.refresh(copy_t)
+    return {"id": copy_t.id, "code": copy_t.code}
+
+
+class BulkTestUpdateIn(BaseModel):
+    test_ids: List[int]
+    category_name: Optional[str] = None
+    sample_type: Optional[str] = None
+    container: Optional[str] = None
+    tat_hours: Optional[int] = None
+    is_active: Optional[bool] = None
+    rate_mode: Optional[str] = None  # "percent" | "flat" | "set"
+    rate_value: Optional[float] = None
+
+
+@router.post("/tests/bulk-update")
+def bulk_update_tests(payload: BulkTestUpdateIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not payload.test_ids:
+        raise HTTPException(status_code=400, detail="Select at least one test")
+    tests = db.query(Test).filter(Test.lab_id == user.lab_id, Test.id.in_(payload.test_ids), Test.deleted_at.is_(None)).all()
+    cat_id = _resolve_category(db, user.lab_id, payload.category_name) if payload.category_name else None
+    for t in tests:
+        if cat_id is not None:
+            t.category_id = cat_id
+        if payload.sample_type:
+            t.sample_type = payload.sample_type
+        if payload.container:
+            t.container = payload.container
+        if payload.tat_hours is not None and payload.tat_hours >= 0:
+            t.tat_hours = payload.tat_hours
+        if payload.is_active is not None:
+            t.is_active = payload.is_active
+        if payload.rate_mode and payload.rate_value is not None:
+            cur = float(t.base_rate or 0)
+            if payload.rate_mode == "percent":
+                t.base_rate = Decimal(str(max(0, round(cur * (1 + payload.rate_value / 100.0), 2))))
+            elif payload.rate_mode == "flat":
+                t.base_rate = Decimal(str(max(0, round(cur + payload.rate_value, 2))))
+            elif payload.rate_mode == "set":
+                t.base_rate = Decimal(str(max(0, round(payload.rate_value, 2))))
+    write_audit(db, user, "BULK_UPDATE_TESTS", "test", f"{len(tests)} tests")
+    db.commit()
+    return {"updated_count": len(tests)}
 
 
 @router.get("/tests/export")

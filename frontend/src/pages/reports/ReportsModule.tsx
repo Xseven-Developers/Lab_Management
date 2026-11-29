@@ -96,6 +96,7 @@ export const ReportsModule: React.FC = () => {
   const [reports, setReports] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [viewReport, setViewReport] = useState<any>(null);
+  const [scanModal, setScanModal] = useState<{ code: string } | null>(null);
 
   // Analytics state
   const [dashData, setDashData] = useState<any>(null);
@@ -106,6 +107,7 @@ export const ReportsModule: React.FC = () => {
   const [anaTo, setAnaTo] = useState('');
   const [anaLoc, setAnaLoc] = useState('');
   const [expRole, setExpRole] = useState('');
+  const [expEmployee, setExpEmployee] = useState('');
   const [expPatient, setExpPatient] = useState('');
   const [expDevice, setExpDevice] = useState('');
 
@@ -187,28 +189,56 @@ export const ReportsModule: React.FC = () => {
           <div className="row" style={{ gap: 8 }}>
             <input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                const q = e.target.value;
+                setSearch(q);
+                apiFetch<any[]>(`/reports${q ? `?search=${encodeURIComponent(q)}` : ''}`).then(setReports).catch(() => {});
+              }}
               onKeyDown={(e) => e.key === 'Enter' && lookup()}
-              placeholder="Scan barcode or type Lab No / report code — e.g. LAB-260844 or RPT-9004"
+              placeholder="Live search: scan barcode or type Patient Name / Lab No / MR No / Report Code..."
               style={{ flex: 1 }}
             />
-            <button type="button" className="primary" onClick={() => lookup()}>
-              Open Report
-            </button>
             <button
               type="button"
-              onClick={() => {
-                const code = prompt('Focus barcode scanner or enter Lab / Report code:', search || 'LAB-260844');
-                if (code !== null) {
-                  setSearch(code);
-                  lookup(code);
-                }
-              }}
+              onClick={() => setScanModal({ code: search || 'LAB-260844' })}
             >
               Scan Barcode
             </button>
           </div>
         </div>
+
+        {scanModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 420 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Scan Barcode / Report Code</h2>
+                <button type="button" className="small" onClick={() => setScanModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSearch(scanModal.code);
+                  lookup(scanModal.code);
+                  setScanModal(null);
+                }}
+              >
+                <label>
+                  Lab / Report Barcode
+                  <input
+                    autoFocus
+                    value={scanModal.code}
+                    onChange={(e) => setScanModal({ code: e.target.value })}
+                    placeholder="Scan or type Lab / Report code"
+                  />
+                </label>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setScanModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Find Report</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         <div className="panel" style={{ marginBottom: 14, padding: '14px 18px' }}>
           <div style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 600 }}>Reports online</div>
@@ -308,10 +338,16 @@ export const ReportsModule: React.FC = () => {
   if (activeSub === 'analytics') {
     const filteredLogs = auditLogs.filter((a) => {
       if (expRole && !String(a.role_name || '').toLowerCase().includes(expRole.toLowerCase())) return false;
-      if (expPatient && !String(a.entity_id || '').includes(expPatient) && !String(a.new_value || '').includes(expPatient)) return false;
+      if (expEmployee && String(a.username || '').toLowerCase() !== expEmployee.toLowerCase()) return false;
+      if (expPatient.trim()) {
+        const pq = expPatient.trim().toLowerCase();
+        const hay = `${a.entity_id || ''} ${a.new_value || ''} ${a.old_value || ''}`.toLowerCase();
+        if (!hay.includes(pq)) return false;
+      }
       if (expDevice && !String(a.entity_id || '').includes(expDevice) && !String(a.new_value || '').includes(expDevice)) return false;
       return true;
     });
+    const uniqueEmployees = Array.from(new Set(auditLogs.map((a) => a.username).filter(Boolean)));
 
     const applyAnaFilter = async () => {
       const qs = anaLoc ? `?location_id=${anaLoc}` : '';
@@ -336,7 +372,7 @@ export const ReportsModule: React.FC = () => {
             <input type="date" value={anaFrom} onChange={(e) => setAnaFrom(e.target.value)} />
             <label style={{ fontSize: 12, color: 'var(--muted)' }}>To</label>
             <input type="date" value={anaTo} onChange={(e) => setAnaTo(e.target.value)} />
-            <label style={{ fontSize: 12, color: 'var(--muted)' }}>Center</label>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>Collection Center</label>
             <select value={anaLoc} onChange={(e) => setAnaLoc(e.target.value)}>
               <option value="">All centers</option>
               {locations.map((l) => (
@@ -399,13 +435,22 @@ export const ReportsModule: React.FC = () => {
               </select>
             </div>
             <div>
-              <label style={{ fontSize: 11, color: 'var(--muted)', display: 'block' }}>Patient</label>
-              <select value={expPatient} onChange={(e) => setExpPatient(e.target.value)}>
-                <option value="">All patients</option>
-                {patients.slice(0, 30).map((p) => (
-                  <option key={p.id} value={p.mr_number}>{p.mr_number} — {p.name}</option>
+              <label style={{ fontSize: 11, color: 'var(--muted)', display: 'block' }}>Employee / User</label>
+              <select value={expEmployee} onChange={(e) => setExpEmployee(e.target.value)}>
+                <option value="">All employees</option>
+                {uniqueEmployees.map((u: any) => (
+                  <option key={u} value={u}>{u}</option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label style={{ fontSize: 11, color: 'var(--muted)', display: 'block' }}>Patient (Name or MR #)</label>
+              <input
+                value={expPatient}
+                onChange={(e) => setExpPatient(e.target.value)}
+                placeholder="Search patient name or MR #..."
+                style={{ minWidth: 200 }}
+              />
             </div>
             <div>
               <label style={{ fontSize: 11, color: 'var(--muted)', display: 'block' }}>Device / Machine</label>
@@ -709,7 +754,7 @@ export const ReportsModule: React.FC = () => {
         <div className="between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
           <h3 style={{ margin: 0 }}>Ready Templates — click to apply</h3>
           <div className="row" style={{ gap: 8 }}>
-            <label style={{ fontSize: 12, color: 'var(--muted)' }}>Center / Scope:</label>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>Collection Center / Scope:</label>
             <select
               value={tplLocFilter}
               onChange={(e) => setTplLocFilter(e.target.value)}
@@ -1026,7 +1071,7 @@ export const ReportsModule: React.FC = () => {
                   </tr>
                   <tr style={{ borderBottom: '1px solid #e2e8f0' }}>
                     <td style={{ padding: '6px 8px' }}>Platelets</td>
-                    <td style={{ padding: '6px 8px' }}><strong>42 — CL · Critical Low</strong></td>
+                    <td style={{ padding: '6px 8px' }}><strong>{isThermal ? '42' : '42 — CL · Critical Low'}</strong></td>
                     <td style={{ padding: '6px 8px' }}>x10⁹/L</td>
                     {toggles.showRanges && <td style={{ padding: '6px 8px' }}>150 – 400</td>}
                   </tr>

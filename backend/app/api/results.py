@@ -281,6 +281,12 @@ def save_test_results(
     rt.status = "Saved"
     rt.entered_by = user.id
     rt.entered_at = now
+    # Automatically move linked sample(s) to Completed when result is entered
+    from app.db.models import SampleEvent
+    for smp in db.query(Sample).filter(Sample.registration_id == rt.registration_id).all():
+        if smp.status != "Completed":
+            smp.status = "Completed"
+            db.add(SampleEvent(sample_id=smp.id, status="Completed", note=f"Result entered for {rt.test.code}", by_user=user.id))
     db.add(Verification(registration_test_id=rt.id, action="Saved", comment=payload.edit_reason, by_user=user.id))
     write_audit(db, user, "SAVE_RESULTS", "registration_test", rt.id, patient_id=pat.id, new_value=rt.test.code)
     db.commit()

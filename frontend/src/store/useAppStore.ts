@@ -24,6 +24,7 @@ interface AppState {
   toast: string | null;
   activeMenu: string;
   activeSub: string;
+  navHistory: { menu: string; sub: string }[];
   previewRole: string | null;
   highlightedPatientId: number | null;
   selectedRegistrationId: number | null;
@@ -31,6 +32,7 @@ interface AppState {
   toggleTheme: () => void;
   showToast: (msg: string) => void;
   navigate: (menu: string, sub?: string) => void;
+  goBack: () => void;
   setPreviewRole: (roleCode: string | null) => void;
   setHighlightedPatientId: (id: number | null) => void;
   setSelectedRegistrationId: (id: number | null) => void;
@@ -77,6 +79,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   toast: null,
   activeMenu: 'dashboard',
   activeSub: 'overview',
+  navHistory: [],
   previewRole: null,
   highlightedPatientId: null,
   selectedRegistrationId: null,
@@ -113,7 +116,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       const allowed = perms[menu] || [];
       targetSub = allowed[0] || 'overview';
     }
-    set({ activeMenu: menu, activeSub: targetSub || 'overview' });
+    const finalSub = targetSub || 'overview';
+    const curMenu = get().activeMenu;
+    const curSub = get().activeSub;
+    if (menu !== curMenu || finalSub !== curSub) {
+      const nextHistory = [...get().navHistory, { menu: curMenu, sub: curSub }].slice(-30);
+      set({ activeMenu: menu, activeSub: finalSub, navHistory: nextHistory });
+    }
+  },
+
+  goBack: () => {
+    const hist = get().navHistory;
+    if (hist.length === 0) return;
+    const prev = hist[hist.length - 1];
+    set({ activeMenu: prev.menu, activeSub: prev.sub, navHistory: hist.slice(0, -1) });
   },
 
   setHighlightedPatientId: (id) => set({ highlightedPatientId: id }),
@@ -126,7 +142,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   logout: () => {
     localStorage.removeItem('lab_token');
-    set({ user: null, previewRole: null, activeMenu: 'dashboard', activeSub: 'overview' });
+    set({ user: null, previewRole: null, activeMenu: 'dashboard', activeSub: 'overview', navHistory: [] });
   },
 }));
 

@@ -10,7 +10,8 @@ interface Props {
 }
 
 export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
-  const { showToast } = useAppStore();
+  const { showToast, user } = useAppStore();
+  const [submitMode, setSubmitMode] = useState<'save' | 'save_invoice' | 'save_both'>('save_invoice');
   const [tests, setTests] = useState<TestOption[]>([]);
   const [packages, setPackages] = useState<any[]>([]);
   const [doctors, setDoctors] = useState<any[]>([]);
@@ -182,6 +183,9 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
         }),
       });
       onSuccess(res);
+      if (submitMode === 'save_invoice' || submitMode === 'save_both') {
+        setTimeout(() => window.print(), 300);
+      }
     } catch (err: any) {
       showToast(err.message);
     } finally {
@@ -531,8 +535,8 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
             <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
               {pkgActive ? 'Extra Discount (Non-Package Tests Only)' : 'Discount (Inline)'}
             </label>
-            <div className="row">
-              <div className="seg">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
+              <div className="seg" style={{ flexShrink: 0 }}>
                 <button
                   type="button"
                   className={discType === 'percent' ? 'active' : ''}
@@ -556,6 +560,7 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
               </div>
               <input
                 type="number"
+                min={0}
                 disabled={pkgActive && eligibleSubtotal === 0}
                 value={pkgActive && eligibleSubtotal === 0 ? '0' : discValue}
                 onChange={(e) => {
@@ -563,7 +568,7 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
                   setDiscValue(v);
                   setPaidAmount(String(calcTotalFor(selectedTests, appliedPackage, discType, v)));
                 }}
-                style={{ flex: 1 }}
+                style={{ flex: 1, minWidth: 80 }}
               />
             </div>
             {pkgActive && (
@@ -589,16 +594,51 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
         </div>
       </div>
 
-      <div className="row" style={{ justifyContent: 'flex-end' }}>
-        {onCancel && (
-          <button type="button" onClick={onCancel}>
-            Cancel
-          </button>
-        )}
-        <button type="submit" className="primary" disabled={saving}>
-          {saving ? 'Saving...' : 'Save Registration & Print Invoice'}
-        </button>
-      </div>
+      {(() => {
+        let cfg: Record<string, { enabled: boolean; restrictedRoles: string[] }> = {
+          save_only: { enabled: true, restrictedRoles: [] },
+          save_print_invoice: { enabled: true, restrictedRoles: [] },
+          save_print_both: { enabled: true, restrictedRoles: [] },
+          print_invoice_only: { enabled: true, restrictedRoles: [] },
+        };
+        try {
+          const raw = localStorage.getItem('reg_button_config');
+          if (raw) cfg = { ...cfg, ...JSON.parse(raw) };
+        } catch {}
+        const roleCode = user?.role_code || '';
+        const canShow = (k: string) =>
+          cfg[k]?.enabled !== false && !(cfg[k]?.restrictedRoles || []).includes(roleCode);
+
+        return (
+          <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+            {onCancel && (
+              <button type="button" onClick={onCancel}>
+                Cancel
+              </button>
+            )}
+            {canShow('print_invoice_only') && (
+              <button type="button" onClick={() => window.print()}>
+                Print Invoice
+              </button>
+            )}
+            {canShow('save_only') && (
+              <button type="submit" disabled={saving} onClick={() => setSubmitMode('save')}>
+                {saving && submitMode === 'save' ? 'Saving...' : 'Save Only'}
+              </button>
+            )}
+            {canShow('save_print_invoice') && (
+              <button type="submit" className="primary" disabled={saving} onClick={() => setSubmitMode('save_invoice')}>
+                {saving && submitMode === 'save_invoice' ? 'Saving...' : 'Save & Print Invoice'}
+              </button>
+            )}
+            {canShow('save_print_both') && (
+              <button type="submit" className="primary" disabled={saving} onClick={() => setSubmitMode('save_both')}>
+                {saving && submitMode === 'save_both' ? 'Saving...' : 'Save, Print Invoice & Barcode'}
+              </button>
+            )}
+          </div>
+        );
+      })()}
     </form>
   );
 };

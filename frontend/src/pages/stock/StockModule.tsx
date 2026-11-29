@@ -4,7 +4,9 @@ import { useAppStore } from '../../store/useAppStore';
 import { exportToXlsx, formatDateTime, formatMoney, printSection } from '../../utils/lab';
 
 export const StockModule: React.FC = () => {
-  const { activeSub, showToast } = useAppStore();
+  const { activeSub, navigate, showToast } = useAppStore();
+  const [stockLocs, setStockLocs] = useState<any[]>([]);
+  const [issueTargetLoc, setIssueTargetLoc] = useState('Main Lab');
   const [items, setItems] = useState<any[]>([]);
   const [alerts, setAlerts] = useState<any[]>([]);
   const [suppliers, setSuppliers] = useState<any[]>([]);
@@ -619,8 +621,25 @@ export const StockModule: React.FC = () => {
     );
     return (
       <div>
-        <h1>Test-wise Stock Link (Product-First)</h1>
-        <div className="sub">Search and select a stock product first, then link or remove tests</div>
+        <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h1 style={{ margin: 0 }}>Test-wise &amp; Group Stock Link</h1>
+            <div className="sub" style={{ marginBottom: 0 }}>Search and select a product, link tests individually or by category group, and configure auto-deduction</div>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>Auto-Deduct Stock:</label>
+            <select
+              defaultValue={localStorage.getItem('stock_deduct_on') || 'report_performance'}
+              onChange={(e) => {
+                localStorage.setItem('stock_deduct_on', e.target.value);
+                showToast(`Stock deduction set to: ${e.target.value === 'sample_collection' ? 'On Sample Collection' : 'On Report Performance'}`);
+              }}
+            >
+              <option value="sample_collection">On Sample Collection</option>
+              <option value="report_performance">On Report Performance</option>
+            </select>
+          </div>
+        </div>
         <div className="grid2">
           <div className="panel">
             <h3>1. Select Stock Product</h3>
@@ -651,14 +670,34 @@ export const StockModule: React.FC = () => {
           <div className="panel">
             <div className="between" style={{ marginBottom: 10 }}>
               <h3 style={{ margin: 0 }}>2. Link Tests {linkItem ? `to ${linkItem.name}` : ''}</h3>
-              {linkItem && linkTestIds.length > 0 && (
-                <button
-                  type="button"
-                  className="small danger"
-                  onClick={() => setLinkTestIds([])}
-                >
-                  Remove All ({linkTestIds.length})
-                </button>
+              {linkItem && (
+                <div className="row" style={{ gap: 6 }}>
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const catName = e.target.value;
+                      if (!catName) return;
+                      const catTestIds = tests.filter((t) => (t.category || 'General') === catName).map((t) => t.id);
+                      setLinkTestIds(Array.from(new Set([...linkTestIds, ...catTestIds])));
+                      showToast(`Added all ${catName} tests`);
+                      e.target.value = '';
+                    }}
+                  >
+                    <option value="">+ Bulk Link Group / Category...</option>
+                    {Array.from(new Set(tests.map((t) => t.category || 'General'))).map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                  {linkTestIds.length > 0 && (
+                    <button
+                      type="button"
+                      className="small danger"
+                      onClick={() => setLinkTestIds([])}
+                    >
+                      Remove All ({linkTestIds.length})
+                    </button>
+                  )}
+                </div>
               )}
             </div>
             {linkItem ? (
@@ -714,9 +753,14 @@ export const StockModule: React.FC = () => {
           <h1 style={{ margin: 0 }}>{activeSub === 'issue' ? 'Issue Stock & Movements' : 'Stock List'}</h1>
           <div className="sub" style={{ marginBottom: 0 }}>Batch-wise stock with center scope and over-issue protection</div>
         </div>
-        <button type="button" onClick={() => exportToXlsx(items, 'stock-list.xlsx', 'Stock')}>
-          Export Excel (.xlsx)
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button type="button" className="primary" onClick={() => navigate('stock', 'add')}>
+            + Add Stock
+          </button>
+          <button type="button" onClick={() => exportToXlsx(items, 'stock-list.xlsx', 'Stock')}>
+            Export Excel (.xlsx)
+          </button>
+        </div>
       </div>
       <div className="panel">
         <div className="row" style={{ marginBottom: 12 }}>
@@ -735,7 +779,7 @@ export const StockModule: React.FC = () => {
             <tr>
               <th>Product</th>
               <th>Lot No</th>
-              <th>Center</th>
+              <th>CC</th>
               <th>Entry Date</th>
               <th>Expiry Date</th>
               <th className="num-col">Available</th>
@@ -760,6 +804,7 @@ export const StockModule: React.FC = () => {
                         setTxTarget({ item: it, type: 'issue' });
                         setTxQty('1');
                         setTxReason('');
+                        if (stockLocs.length === 0) apiFetch<any[]>('/admin/locations').then(setStockLocs).catch(() => {});
                       }}
                     >
                       Issue
@@ -822,6 +867,17 @@ export const StockModule: React.FC = () => {
                 <label>Quantity *</label>
                 <input type="number" min="1" max={txTarget.item.qty_available} value={txQty} onChange={(e) => setTxQty(e.target.value)} style={{ width: '100%' }} autoFocus />
               </div>
+              {txTarget.type === 'issue' && (
+                <div>
+                  <label>Issue To (Collection Center / Main Lab)</label>
+                  <select value={issueTargetLoc} onChange={(e) => setIssueTargetLoc(e.target.value)} style={{ width: '100%' }}>
+                    <option value="Main Lab">Main Lab (Internal Use)</option>
+                    {stockLocs.map((l) => (
+                      <option key={l.id} value={l.name}>{l.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label>Reason</label>
                 <input value={txReason} onChange={(e) => setTxReason(e.target.value)} placeholder="Optional note" style={{ width: '100%' }} />
@@ -840,7 +896,7 @@ export const StockModule: React.FC = () => {
                         batch_id: txTarget.item.batch_id,
                         qty: Number(txQty),
                         tx_type: txTarget.type,
-                        reason: txReason || undefined,
+                        reason: txTarget.type === 'issue' ? `[To: ${issueTargetLoc}] ${txReason || ''}`.trim() : (txReason || undefined),
                       }),
                     });
                     showToast(txTarget.type === 'issue' ? 'Stock issued' : 'Stock rejected');

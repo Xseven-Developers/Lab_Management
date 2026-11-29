@@ -18,6 +18,12 @@ from app.services.audit import write_audit
 router = APIRouter(prefix="/admin", tags=["Admin & Settings"])
 
 
+def require_admin(user: User = Depends(get_current_user)) -> User:
+    if not user.role or user.role.code not in ("super", "tadmin"):
+        raise HTTPException(status_code=403, detail="Administrator privileges required")
+    return user
+
+
 @router.get("/locations")
 def list_locations(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     from app.db.models import Invoice
@@ -45,13 +51,14 @@ def list_locations(user: User = Depends(get_current_user), db: Session = Depends
 class LocationSecurityUpdate(BaseModel):
     security_amount: Optional[float] = None
     is_active: Optional[bool] = None
+    payment_type: Optional[str] = None
 
 
 @router.patch("/locations/{location_id}")
 def update_location_security(
     location_id: int,
     payload: LocationSecurityUpdate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     from decimal import Decimal
@@ -61,7 +68,9 @@ def update_location_security(
     loc.security_amount = Decimal(str(payload.security_amount)) if payload.security_amount is not None else None
     if payload.is_active is not None:
         loc.is_active = payload.is_active
-    write_audit(db, user, "UPDATE_LOCATION_SECURITY", "location", loc.code, new_value=f"security={loc.security_amount}, active={loc.is_active}")
+    if payload.payment_type is not None:
+        loc.payment_type = payload.payment_type
+    write_audit(db, user, "UPDATE_LOCATION_SECURITY", "location", loc.code, new_value=f"payment_type={loc.payment_type}, security={loc.security_amount}, active={loc.is_active}")
     db.commit()
     return {"id": loc.id, "security_amount": float(loc.security_amount) if loc.security_amount is not None else None, "is_active": loc.is_active}
 
@@ -74,7 +83,7 @@ class LocationCreate(BaseModel):
 
 
 @router.post("/locations")
-def create_location(payload: LocationCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def create_location(payload: LocationCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     loc = Location(
         lab_id=user.lab_id,
         name=payload.name.strip(),
@@ -118,7 +127,7 @@ class UserCreate(BaseModel):
 
 
 @router.post("/users")
-def create_user(payload: UserCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def create_user(payload: UserCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     if db.query(User).filter(User.lab_id == user.lab_id, User.username == payload.username.strip()).first():
         raise HTTPException(status_code=400, detail="Username already exists")
     new_u = User(
@@ -138,7 +147,7 @@ def create_user(payload: UserCreate, user: User = Depends(get_current_user), db:
 
 
 @router.post("/users/{target_user_id}/toggle-active")
-def toggle_user_active(target_user_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def toggle_user_active(target_user_id: int, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     u = db.query(User).filter(User.id == target_user_id, User.lab_id == user.lab_id).first()
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
@@ -158,7 +167,7 @@ class ResetPasswordIn(BaseModel):
 def reset_user_password(
     target_user_id: int,
     payload: ResetPasswordIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     u = db.query(User).filter(User.id == target_user_id, User.lab_id == user.lab_id).first()
@@ -202,7 +211,7 @@ class RolePermissionsUpdate(BaseModel):
 def update_role_permissions(
     role_id: int,
     payload: RolePermissionsUpdate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     role = db.query(Role).filter(Role.id == role_id, Role.lab_id == user.lab_id).first()
@@ -229,7 +238,7 @@ def get_workflow_rules(user: User = Depends(get_current_user), db: Session = Dep
 
 
 @router.put("/workflow-rules/{rule_id}")
-def toggle_workflow_rule(rule_id: int, enabled: bool = Query(...), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def toggle_workflow_rule(rule_id: int, enabled: bool = Query(...), user: User = Depends(require_admin), db: Session = Depends(get_db)):
     r = db.query(WorkflowRule).filter(WorkflowRule.id == rule_id, WorkflowRule.lab_id == user.lab_id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Rule not found")
@@ -289,7 +298,7 @@ class WATemplateUpdate(BaseModel):
 
 
 @router.put("/whatsapp-templates/{event_key}")
-def update_whatsapp_template(event_key: str, payload: WATemplateUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def update_whatsapp_template(event_key: str, payload: WATemplateUpdate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     t = db.query(WhatsAppTemplate).filter(WhatsAppTemplate.lab_id == user.lab_id, WhatsAppTemplate.event_key == event_key).first()
     if not t:
         t = WhatsAppTemplate(lab_id=user.lab_id, event_key=event_key, title=event_key.replace("_", " ").title(), message_text=payload.message_text, is_active=payload.is_active)
@@ -320,7 +329,7 @@ class NumberingUpdate(BaseModel):
 def update_numbering(
     setting_id: int,
     payload: NumberingUpdate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     n = db.query(NumberingSetting).filter(NumberingSetting.id == setting_id, NumberingSetting.lab_id == user.lab_id).first()
@@ -350,7 +359,7 @@ class ReorderFieldsIn(BaseModel):
 
 
 @router.put("/registration-fields/reorder")
-def reorder_reg_fields(payload: ReorderFieldsIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def reorder_reg_fields(payload: ReorderFieldsIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     for idx, fid in enumerate(payload.ordered_ids, start=1):
         f = db.query(RegistrationFieldSetting).filter(RegistrationFieldSetting.id == fid, RegistrationFieldSetting.lab_id == user.lab_id).first()
         if f:
@@ -361,7 +370,7 @@ def reorder_reg_fields(payload: ReorderFieldsIn, user: User = Depends(get_curren
 
 
 @router.put("/registration-fields/{field_id}")
-def update_reg_field(field_id: int, visibility: str = Query(...), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def update_reg_field(field_id: int, visibility: str = Query(...), user: User = Depends(require_admin), db: Session = Depends(get_db)):
     f = db.query(RegistrationFieldSetting).filter(RegistrationFieldSetting.id == field_id, RegistrationFieldSetting.lab_id == user.lab_id).first()
     if not f:
         raise HTTPException(status_code=404, detail="Field not found")
@@ -395,7 +404,7 @@ class TemplateCreate(BaseModel):
 
 
 @router.post("/print-templates")
-def create_print_template(payload: TemplateCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def create_print_template(payload: TemplateCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     tpl = PrintTemplate(
         lab_id=user.lab_id,
         location_id=payload.location_id,
@@ -423,7 +432,7 @@ class TemplateUpdate(BaseModel):
 def update_print_template(
     template_id: int,
     payload: TemplateUpdate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     tpl = db.query(PrintTemplate).filter(PrintTemplate.id == template_id, PrintTemplate.lab_id == user.lab_id).first()
@@ -445,7 +454,7 @@ def update_print_template(
 
 
 @router.delete("/print-templates/{template_id}")
-def delete_print_template(template_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def delete_print_template(template_id: int, user: User = Depends(require_admin), db: Session = Depends(get_db)):
     tpl = db.query(PrintTemplate).filter(PrintTemplate.id == template_id, PrintTemplate.lab_id == user.lab_id).first()
     if not tpl:
         raise HTTPException(status_code=404, detail="Template not found")
@@ -460,7 +469,7 @@ async def upload_template_logo(
     template_id: int,
     slot: str = Query("lab_logo"),
     file: UploadFile = File(...),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
     tpl = db.query(PrintTemplate).filter(PrintTemplate.id == template_id, PrintTemplate.lab_id == user.lab_id).first()

@@ -2,21 +2,10 @@ import React, { useState } from 'react';
 import { apiFetch } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 
-const DEMO_ACCOUNTS = [
-  { label: 'Super Admin', user: 'admin', pass: 'admin123' },
-  { label: 'Main Lab', user: 'mainlab', pass: 'main123' },
-  { label: 'Gulberg Center', user: 'gulberg', pass: 'gulberg123' },
-  { label: 'Liberty Center', user: 'liberty', pass: 'liberty123' },
-  { label: 'Cashier', user: 'cashier', pass: 'cashier123' },
-  { label: 'Technical Admin', user: 'techadmin', pass: 'tech123' },
-  { label: 'Technician', user: 'bilal', pass: 'tech123' },
-  { label: 'Pathologist', user: 'sana', pass: 'patho123' },
-];
-
 export const LoginPage: React.FC = () => {
   const { loadMe, showToast } = useAppStore();
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -47,15 +36,15 @@ export const LoginPage: React.FC = () => {
         padding: 16,
       }}
     >
-      <div className="panel" style={{ width: '100%', maxWidth: 440, padding: 28 }}>
-        <div style={{ textAlign: 'center', marginBottom: 20 }}>
+      <div className="panel" style={{ width: '100%', maxWidth: 420, padding: 28 }}>
+        <div style={{ textAlign: 'center', marginBottom: 22 }}>
           <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--accent)' }}>Lab Software</div>
           <div style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Medical Laboratory Management System · Scope v5.1
+            Medical Laboratory Management System
           </div>
         </div>
 
-        <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
             <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
               Username
@@ -64,7 +53,9 @@ export const LoginPage: React.FC = () => {
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+              placeholder="Enter username"
               required
+              autoFocus
               style={{ width: '100%' }}
             />
           </div>
@@ -76,6 +67,7 @@ export const LoginPage: React.FC = () => {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter password"
               required
               style={{ width: '100%' }}
             />
@@ -84,27 +76,6 @@ export const LoginPage: React.FC = () => {
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
-
-        <div style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
-            Quick-fill demo logins (dev environment):
-          </div>
-          <div className="row" style={{ gap: 6 }}>
-            {DEMO_ACCOUNTS.map((a) => (
-              <button
-                key={a.user}
-                type="button"
-                className="small"
-                onClick={() => {
-                  setUsername(a.user);
-                  setPassword(a.pass);
-                }}
-              >
-                {a.label}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
     </div>
   );
