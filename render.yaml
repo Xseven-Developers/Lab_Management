@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: lab-management-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://xseven-developers.github.io,https://ahmedali41.github.io,http://localhost:5173
+      - key: DATABASE_URL
+        fromDatabase:
+          name: lab-management-db
+          property: connectionString
+
+databases:
+  - name: lab-management-db
+    plan: free

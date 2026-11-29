@@ -7,9 +7,23 @@ export const LoginPage: React.FC = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [apiUrl, setApiUrl] = useState(() => localStorage.getItem('lab_api_url') || '');
+  const isHostedWithoutApi =
+    !import.meta.env.VITE_API_URL &&
+    typeof window !== 'undefined' &&
+    !['localhost', '127.0.0.1'].includes(window.location.hostname);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg('');
+    if (isHostedWithoutApi && !apiUrl.trim()) {
+      setErrorMsg('Please enter your live Render Backend URL below before signing in.');
+      return;
+    }
+    if (apiUrl.trim()) {
+      localStorage.setItem('lab_api_url', apiUrl.trim().replace(/\/$/, ''));
+    }
     setLoading(true);
     try {
       const res = await apiFetch<{ access_token: string }>('/auth/login', {
@@ -19,7 +33,9 @@ export const LoginPage: React.FC = () => {
       localStorage.setItem('lab_token', res.access_token);
       await loadMe();
     } catch (err: any) {
-      showToast(err.message || 'Login failed');
+      const msg = err.message || 'Login failed';
+      setErrorMsg(msg);
+      showToast(msg);
     } finally {
       setLoading(false);
     }
@@ -72,6 +88,25 @@ export const LoginPage: React.FC = () => {
               style={{ width: '100%' }}
             />
           </div>
+          {isHostedWithoutApi && (
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                Backend API URL (Render)
+              </label>
+              <input
+                type="url"
+                value={apiUrl}
+                onChange={(e) => setApiUrl(e.target.value)}
+                placeholder="https://lab-management-api.onrender.com"
+                style={{ width: '100%' }}
+              />
+            </div>
+          )}
+          {errorMsg && (
+            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '8px 10px', borderRadius: 6, fontSize: 12.5 }}>
+              {errorMsg}
+            </div>
+          )}
           <button type="submit" className="primary" style={{ justifyContent: 'center', marginTop: 4 }} disabled={loading}>
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
