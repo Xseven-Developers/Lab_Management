@@ -1,4 +1,5 @@
-const API_BASE = '/api/v1';
+const API_ORIGIN = (import.meta.env.VITE_API_URL || localStorage.getItem('lab_api_url') || '').replace(/\/$/, '');
+const API_BASE = `${API_ORIGIN}/api/v1`;
 
 export async function apiFetch<T = any>(
   path: string,
@@ -18,7 +19,7 @@ export async function apiFetch<T = any>(
   });
   if (res.status === 401) {
     localStorage.removeItem('lab_token');
-    window.location.href = '/';
+    window.location.href = import.meta.env.BASE_URL || '/';
     throw new Error('Session expired');
   }
   if (!res.ok) {
