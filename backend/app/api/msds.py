@@ -63,13 +63,21 @@ def get_test_detail(test_id: int, user: User = Depends(get_current_user), db: Se
     params_out = []
     for tp in tps:
         p = tp.parameter
-        ranges = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).all()
+        ranges = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).order_by(ReferenceRange.sex.asc(), ReferenceRange.age_from.asc()).all()
         params_out.append({
             "parameter_id": p.id,
+            "code": p.code or f"P{tp.sort_order:02d}",
             "name": p.name,
+            "group_header": p.group_header or "",
+            "method": p.method or "",
             "unit": p.unit,
             "decimals": p.decimals,
             "result_type": p.result_type,
+            "required_before_verify": p.required_before_verify,
+            "dropdown_options": p.dropdown_options or "",
+            "formula_expression": p.formula_expression or "",
+            "default_note": p.default_note or "",
+            "default_interpretation": p.default_interpretation or "",
             "sort_order": tp.sort_order,
             "ranges": [
                 {
@@ -86,6 +94,7 @@ def get_test_detail(test_id: int, user: User = Depends(get_current_user), db: Se
                 for rr in ranges
             ],
         })
+    interps = db.query(Interpretation).filter(Interpretation.test_id == t.id, Interpretation.lab_id == user.lab_id).order_by(Interpretation.sort_order.asc()).all()
     return {
         "id": t.id,
         "code": t.code,
@@ -96,16 +105,23 @@ def get_test_detail(test_id: int, user: User = Depends(get_current_user), db: Se
         "method": t.method,
         "tat_hours": t.tat_hours,
         "base_rate": float(t.base_rate),
+        "report_template": t.report_template or "Standard laboratory A4",
+        "is_active": t.is_active,
         "parameters": params_out,
+        "interpretations": [
+            {
+                "id": it.id,
+                "parameter_id": it.parameter_id,
+                "title": it.title or "",
+                "condition_type": it.condition_type,
+                "text": it.text,
+            }
+            for it in interps
+        ],
     }
 
 
-class TestParamItemIn(BaseModel):
-    parameter_id: Optional[int] = None
-    name: str
-    unit: str = ""
-    result_type: str = "numeric"
-    decimals: int = 2
+class RefRangeRuleIn(BaseModel):
     sex: str = "All"
     age_from: int = 0
     age_to: int = 120
@@ -114,6 +130,39 @@ class TestParamItemIn(BaseModel):
     critical_low: Optional[float] = None
     critical_high: Optional[float] = None
     range_text: Optional[str] = None
+
+
+class TestInterpItemIn(BaseModel):
+    parameter_id: Optional[int] = None
+    parameter_name: Optional[str] = None
+    title: str = ""
+    condition_type: str = "manual"
+    text: str
+
+
+class TestParamItemIn(BaseModel):
+    parameter_id: Optional[int] = None
+    code: Optional[str] = None
+    name: str
+    group_header: str = ""
+    method: str = ""
+    unit: str = ""
+    result_type: str = "numeric"
+    decimals: int = 2
+    required_before_verify: bool = True
+    dropdown_options: str = ""
+    formula_expression: str = ""
+    default_note: str = ""
+    default_interpretation: str = ""
+    sex: str = "All"
+    age_from: int = 0
+    age_to: int = 120
+    normal_low: Optional[float] = None
+    normal_high: Optional[float] = None
+    critical_low: Optional[float] = None
+    critical_high: Optional[float] = None
+    range_text: Optional[str] = None
+    ranges: Optional[List[RefRangeRuleIn]] = None
 
 
 class TestCreate(BaseModel):
@@ -125,8 +174,10 @@ class TestCreate(BaseModel):
     method: str = ""
     tat_hours: int = 6
     base_rate: float = 500.0
+    report_template: str = "Standard laboratory A4"
     is_active: bool = True
     parameters: Optional[List[TestParamItemIn]] = None
+    interpretations: Optional[List[TestInterpItemIn]] = None
 
 
 def _resolve_category(db: Session, lab_id: int, category_name: Optional[str]) -> Optional[int]:
@@ -142,57 +193,121 @@ def _resolve_category(db: Session, lab_id: int, category_name: Optional[str]) ->
     return cat.id if cat else None
 
 
-def _sync_test_parameters(db: Session, lab_id: int, test_id: int, items: List[TestParamItemIn]):
+def _validate_non_overlapping_ranges(param_name: str, rules: List[RefRangeRuleIn]):
+    by_sex: dict = {}
+    for r in rules:
+        sx = (r.sex or "All").strip()
+        if sx.lower() in ("any", "all"):
+            sx = "All"
+        if r.age_from > r.age_to:
+            raise HTTPException(status_code=400, detail=f"Parameter '{param_name}': Age From ({r.age_from}) cannot exceed Age To ({r.age_to})")
+        for a_from, a_to in by_sex.get(sx, []):
+            if a_from <= r.age_to and r.age_from <= a_to:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Parameter '{param_name}': Overlapping age intervals ({a_from}-{a_to} and {r.age_from}-{r.age_to}) for sex '{sx}' are rejected.",
+                )
+        by_sex.setdefault(sx, []).append((r.age_from, r.age_to))
+
+
+def _sync_test_parameters(db: Session, lab_id: int, test_id: int, items: List[TestParamItemIn]) -> dict:
     db.query(TestParameter).filter(TestParameter.test_id == test_id).delete()
+    name_to_pid: dict = {}
     for idx, item in enumerate(items, start=1):
         if not item.name.strip():
             continue
+        rules_to_save: List[RefRangeRuleIn] = item.ranges if item.ranges is not None and len(item.ranges) > 0 else [
+            RefRangeRuleIn(
+                sex=item.sex or "All",
+                age_from=item.age_from,
+                age_to=item.age_to,
+                normal_low=item.normal_low,
+                normal_high=item.normal_high,
+                critical_low=item.critical_low,
+                critical_high=item.critical_high,
+                range_text=item.range_text,
+            )
+        ]
+        _validate_non_overlapping_ranges(item.name.strip(), rules_to_save)
+
         p = None
         if item.parameter_id:
             p = db.query(Parameter).filter(Parameter.id == item.parameter_id, Parameter.lab_id == lab_id).first()
         if not p:
             p = Parameter(
                 lab_id=lab_id,
+                code=(item.code or f"P{idx:02d}").strip(),
                 name=item.name.strip(),
+                group_header=item.group_header.strip() or None,
+                method=item.method.strip() or None,
                 unit=item.unit.strip(),
                 result_type=item.result_type or "numeric",
                 decimals=item.decimals,
+                required_before_verify=item.required_before_verify,
+                dropdown_options=item.dropdown_options.strip() or None,
+                formula_expression=item.formula_expression.strip() or None,
+                default_note=item.default_note.strip() or None,
+                default_interpretation=item.default_interpretation.strip() or None,
                 is_active=True,
             )
             db.add(p)
             db.flush()
         else:
+            if item.code is not None:
+                p.code = item.code.strip()
             p.name = item.name.strip()
+            p.group_header = item.group_header.strip() or None
+            p.method = item.method.strip() or None
             p.unit = item.unit.strip()
             p.result_type = item.result_type or "numeric"
             p.decimals = item.decimals
+            p.required_before_verify = item.required_before_verify
+            p.dropdown_options = item.dropdown_options.strip() or None
+            p.formula_expression = item.formula_expression.strip() or None
+            p.default_note = item.default_note.strip() or None
+            p.default_interpretation = item.default_interpretation.strip() or None
+        name_to_pid[p.name.lower()] = p.id
         db.add(TestParameter(test_id=test_id, parameter_id=p.id, sort_order=idx))
-        rr = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).first()
-        r_text = item.range_text
-        if not r_text and item.normal_low is not None and item.normal_high is not None:
-            r_text = f"{item.normal_low} – {item.normal_high}"
-        if rr:
-            rr.sex = item.sex or "All"
-            rr.age_from = item.age_from
-            rr.age_to = item.age_to
-            rr.normal_low = Decimal(str(item.normal_low)) if item.normal_low is not None else None
-            rr.normal_high = Decimal(str(item.normal_high)) if item.normal_high is not None else None
-            rr.critical_low = Decimal(str(item.critical_low)) if item.critical_low is not None else None
-            rr.critical_high = Decimal(str(item.critical_high)) if item.critical_high is not None else None
-            rr.range_text = r_text
-        else:
+        db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).delete()
+        for rr_in in rules_to_save:
+            sx = (rr_in.sex or "All").strip()
+            if sx.lower() == "any":
+                sx = "All"
+            r_text = rr_in.range_text
+            if not r_text and rr_in.normal_low is not None and rr_in.normal_high is not None:
+                r_text = f"{rr_in.normal_low} – {rr_in.normal_high}"
             db.add(ReferenceRange(
                 lab_id=lab_id,
                 parameter_id=p.id,
-                sex=item.sex or "All",
-                age_from=item.age_from,
-                age_to=item.age_to,
-                normal_low=Decimal(str(item.normal_low)) if item.normal_low is not None else None,
-                normal_high=Decimal(str(item.normal_high)) if item.normal_high is not None else None,
-                critical_low=Decimal(str(item.critical_low)) if item.critical_low is not None else None,
-                critical_high=Decimal(str(item.critical_high)) if item.critical_high is not None else None,
+                sex=sx,
+                age_from=rr_in.age_from,
+                age_to=rr_in.age_to,
+                normal_low=Decimal(str(rr_in.normal_low)) if rr_in.normal_low is not None else None,
+                normal_high=Decimal(str(rr_in.normal_high)) if rr_in.normal_high is not None else None,
+                critical_low=Decimal(str(rr_in.critical_low)) if rr_in.critical_low is not None else None,
+                critical_high=Decimal(str(rr_in.critical_high)) if rr_in.critical_high is not None else None,
                 range_text=r_text,
             ))
+    return name_to_pid
+
+
+def _sync_test_interpretations(db: Session, lab_id: int, test_id: int, items: List[TestInterpItemIn], name_to_pid: dict):
+    db.query(Interpretation).filter(Interpretation.test_id == test_id, Interpretation.lab_id == lab_id).delete()
+    for idx, it in enumerate(items, start=1):
+        if not it.text.strip():
+            continue
+        pid = it.parameter_id
+        if not pid and it.parameter_name:
+            pid = name_to_pid.get(it.parameter_name.strip().lower())
+        db.add(Interpretation(
+            lab_id=lab_id,
+            test_id=test_id,
+            parameter_id=pid,
+            condition_type=it.condition_type or "manual",
+            title=it.title.strip() or None,
+            text=it.text.strip(),
+            sort_order=idx,
+        ))
 
 
 @router.post("/tests")
@@ -213,12 +328,16 @@ def create_test(payload: TestCreate, user: User = Depends(get_current_user), db:
         method=payload.method,
         tat_hours=payload.tat_hours,
         base_rate=Decimal(str(payload.base_rate)),
+        report_template=payload.report_template,
         is_active=payload.is_active,
     )
     db.add(t)
     db.flush()
+    name_to_pid: dict = {}
     if payload.parameters:
-        _sync_test_parameters(db, user.lab_id, t.id, payload.parameters)
+        name_to_pid = _sync_test_parameters(db, user.lab_id, t.id, payload.parameters)
+    if payload.interpretations is not None:
+        _sync_test_interpretations(db, user.lab_id, t.id, payload.interpretations, name_to_pid)
     write_audit(db, user, "CREATE_TEST", "test", t.code)
     db.commit()
     db.refresh(t)
@@ -233,8 +352,10 @@ class TestUpdateIn(BaseModel):
     method: Optional[str] = None
     tat_hours: Optional[int] = None
     base_rate: Optional[float] = None
+    report_template: Optional[str] = None
     is_active: Optional[bool] = None
     parameters: Optional[List[TestParamItemIn]] = None
+    interpretations: Optional[List[TestInterpItemIn]] = None
 
 
 @router.put("/tests/{test_id}")
@@ -260,10 +381,15 @@ def update_test(test_id: int, payload: TestUpdateIn, user: User = Depends(get_cu
         t.tat_hours = payload.tat_hours
     if payload.base_rate is not None:
         t.base_rate = Decimal(str(payload.base_rate))
+    if payload.report_template is not None:
+        t.report_template = payload.report_template
     if payload.is_active is not None:
         t.is_active = payload.is_active
+    name_to_pid: dict = {}
     if payload.parameters is not None:
-        _sync_test_parameters(db, user.lab_id, t.id, payload.parameters)
+        name_to_pid = _sync_test_parameters(db, user.lab_id, t.id, payload.parameters)
+    if payload.interpretations is not None:
+        _sync_test_interpretations(db, user.lab_id, t.id, payload.interpretations, name_to_pid)
     write_audit(db, user, "UPDATE_TEST", "test", t.code)
     db.commit()
     return {"updated": True, "id": t.id}

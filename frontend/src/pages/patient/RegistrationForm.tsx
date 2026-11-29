@@ -7,9 +7,10 @@ import { formatMoney } from '../../utils/lab';
 interface Props {
   onSuccess: (res: any) => void;
   onCancel?: () => void;
+  initialEditData?: any;
 }
 
-export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
+export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initialEditData }) => {
   const { showToast, user } = useAppStore();
   const [submitMode, setSubmitMode] = useState<'save' | 'save_invoice' | 'save_both'>('save_invoice');
   const [tests, setTests] = useState<TestOption[]>([]);
@@ -76,6 +77,36 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
       const labN = (nums || []).find((n: any) => n.kind === 'LAB');
       if (mrN) setNextMR(`${mrN.prefix}${mrN.next_value}`);
       if (labN) setNextLab(`${labN.prefix}${labN.next_value}`);
+      if (initialEditData) {
+        const pt = initialEditData;
+        const reg = pt.registrations?.[0];
+        setExistingId(pt.id);
+        setName(pt.name || '');
+        setFatherName(pt.father_name || '');
+        setAgeYears(String(pt.age_years ?? 30));
+        setGender(pt.gender || 'Male');
+        setMobile(pt.mobile || '');
+        setCnic(pt.cnic || '');
+        setBloodGroup(pt.blood_group || '');
+        setAddress(pt.address || '');
+        setGhccNumber(pt.ghcc_number || '');
+        if (reg) {
+          if (reg.lab_number) setNextLab(reg.lab_number);
+          if (reg.doctor_id) setDoctorId(String(reg.doctor_id));
+          if (reg.panel_id) setPanelId(String(reg.panel_id));
+          if (reg.patient_type) setPatientType(reg.patient_type);
+          if (reg.priority) setPriority(reg.priority);
+          if (reg.collection_type) setCollectionType(reg.collection_type);
+          const matchedTests = (reg.test_ids || []).map((tid: number) => t.find((x) => x.id === tid)).filter(Boolean) as TestOption[];
+          setSelectedTests(matchedTests);
+          if (reg.invoice) {
+            setDiscType('amount');
+            setDiscValue(String(reg.invoice.discount_amount ?? 0));
+            setPaidAmount(String(reg.invoice.paid ?? 0));
+          }
+        }
+        if (pt.mr_number) setNextMR(pt.mr_number);
+      }
     });
   }, []);
 
@@ -153,8 +184,11 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
     }
     setSaving(true);
     try {
-      const res = await apiFetch('/registrations', {
-        method: 'POST',
+      const regId = initialEditData?.registrations?.[0]?.id;
+      const endpoint = regId ? `/registrations/${regId}` : '/registrations';
+      const method = regId ? 'PUT' : 'POST';
+      const res = await apiFetch(endpoint, {
+        method,
         body: JSON.stringify({
           existing_patient_id: existingId,
           name,
@@ -593,6 +627,44 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel }) => {
           </div>
         </div>
       </div>
+
+      {initialEditData?.registrations?.some((r: any) => r.invoice) && (
+        <div className="panel" style={{ background: 'var(--surface2)', marginBottom: 0 }}>
+          <h3 style={{ marginTop: 0 }}>Invoice Amount &amp; Refund Details</h3>
+          {initialEditData.registrations.map((r: any) => {
+            const inv = r.invoice;
+            if (!inv) return null;
+            return (
+              <div key={inv.id} className="between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+                <div>
+                  <strong>{inv.invoice_number}</strong> ({r.lab_number}) · Total: <strong>{formatMoney(inv.total)}</strong> · Paid: <strong>{formatMoney(inv.paid)}</strong> · Balance: <strong>{formatMoney(inv.balance)}</strong>
+                </div>
+                {Number(inv.paid) > 0 ? (
+                  <button
+                    type="button"
+                    className="small danger"
+                    onClick={async () => {
+                      try {
+                        await apiFetch(`/invoices/${inv.id}/refund`, { method: 'POST' });
+                        showToast(`Refunded ${inv.invoice_number} — you can now delete if needed`);
+                        inv.paid = 0;
+                        inv.balance = 0;
+                        setPaidAmount('0');
+                      } catch (err: any) {
+                        showToast(err.message || 'Refund failed');
+                      }
+                    }}
+                  >
+                    Refund Paid Amount
+                  </button>
+                ) : (
+                  <span className="tag green">Refunded / Zero Paid</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {(() => {
         let cfg: Record<string, { enabled: boolean; restrictedRoles: string[] }> = {

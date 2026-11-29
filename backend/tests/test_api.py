@@ -297,5 +297,57 @@ def test_msds_catalog_and_all_accounting_reports(client: TestClient):
         data = r.json()
         assert "columns" in data and "rows" in data
 
+    # 3. Verify overlapping age intervals for same sex are rejected (400) and valid multi-sex succeeds
+    bad_range = client.put(
+        f"/api/v1/msds/tests/{tid}",
+        headers=headers,
+        json={
+            "parameters": [
+                {
+                    "name": "Overlap Param",
+                    "unit": "mg/dL",
+                    "result_type": "numeric",
+                    "ranges": [
+                        {"sex": "Male", "age_from": 0, "age_to": 30, "normal_low": 10, "normal_high": 20},
+                        {"sex": "Male", "age_from": 25, "age_to": 60, "normal_low": 12, "normal_high": 22},
+                    ],
+                }
+            ]
+        },
+    )
+    assert bad_range.status_code == 400
+
+    good_range = client.put(
+        f"/api/v1/msds/tests/{tid}",
+        headers=headers,
+        json={
+            "parameters": [
+                {
+                    "name": "Valid Age Sex Param",
+                    "code": "P01",
+                    "group_header": "Lipid Panel",
+                    "method": "Enzymatic",
+                    "unit": "mg/dL",
+                    "result_type": "numeric",
+                    "formula_expression": "CHOL - HDL",
+                    "dropdown_options": "Normal | Elevated",
+                    "ranges": [
+                        {"sex": "Male", "age_from": 0, "age_to": 30, "normal_low": 10, "normal_high": 20},
+                        {"sex": "Male", "age_from": 31, "age_to": 120, "normal_low": 12, "normal_high": 25},
+                        {"sex": "Female", "age_from": 0, "age_to": 120, "normal_low": 9, "normal_high": 18},
+                    ],
+                }
+            ],
+            "interpretations": [
+                {"title": "High Risk", "parameter_name": "Valid Age Sex Param", "condition_type": "high", "text": "Consult physician."}
+            ],
+        },
+    )
+    assert good_range.status_code == 200
+    det = client.get(f"/api/v1/msds/tests/{tid}/detail", headers=headers).json()
+    assert len(det["parameters"][0]["ranges"]) == 3
+    assert len(det["interpretations"]) == 1
+
+
 
 

@@ -405,6 +405,25 @@ tbody tr {
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
   animation: modalIn 0.16s ease-out;
 }
+.modal-card h2 {
+  font-size: 16.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.modal-card .form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.modal-card .form-grid input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.modal-card .form-grid select,
+.modal-card .form-grid textarea {
+  width: 100%;
+  color: var(--text);
+}
 .menubar {
   position: sticky;
   top: 54px;

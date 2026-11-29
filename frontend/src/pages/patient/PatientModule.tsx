@@ -13,7 +13,10 @@ export const PatientModule: React.FC = () => {
   const [docPatients, setDocPatients] = useState<any[] | null>(null);
   const [selectedDocName, setSelectedDocName] = useState('');
   const [search, setSearch] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [showPopup, setShowPopup] = useState(false);
+  const [editRegData, setEditRegData] = useState<any>(null);
   const [selectedPatient, setSelectedPatient] = useState<any>(null);
   const [patientDetail, setPatientDetail] = useState<any>(null);
   const [docSearch, setDocSearch] = useState('');
@@ -45,8 +48,13 @@ export const PatientModule: React.FC = () => {
     'Report Released',
   ];
 
-  const loadPatients = async (q = search) => {
-    const res = await apiFetch<any[]>(`/patients${q ? `?search=${encodeURIComponent(q)}` : ''}`);
+  const loadPatients = async (q = search, df = dateFrom, dt = dateTo) => {
+    const qs = new URLSearchParams();
+    if (q) qs.set('search', q);
+    if (df) qs.set('date_from', df);
+    if (dt) qs.set('date_to', dt);
+    const s = qs.toString();
+    const res = await apiFetch<any[]>(`/patients${s ? `?${s}` : ''}`);
     setPatients(res);
     if (highlightedPatientId) {
       const found = res.find((p) => p.id === highlightedPatientId);
@@ -365,20 +373,27 @@ export const PatientModule: React.FC = () => {
       </div>
 
       <div className="panel">
-        <div className="row" style={{ marginBottom: 12 }}>
-          <div style={{ position: 'relative', flex: 1 }}>
+        <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ position: 'relative', flex: '1 1 260px' }}>
             <Search size={15} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--muted)' }} />
             <input
               type="text"
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                loadPatients(e.target.value);
+                loadPatients(e.target.value, dateFrom, dateTo);
               }}
-              placeholder="Search by MR No, Name, CNIC, or Mobile..."
+              placeholder="Search by Patient Name, MR No, CNIC, or Mobile..."
               style={{ width: '100%', paddingLeft: 32 }}
             />
           </div>
+          <DatePresetFilter
+            onApply={(from, to) => {
+              setDateFrom(from);
+              setDateTo(to);
+              loadPatients(search, from, to);
+            }}
+          />
         </div>
 
         <table>
@@ -426,31 +441,13 @@ export const PatientModule: React.FC = () => {
                       type="button"
                       className="small"
                       onClick={async () => {
-                        let invs: any[] = [];
                         try {
                           const det = await apiFetch<any>(`/patients/${p.id}`);
-                          invs = (det.registrations || []).map((r: any) => ({
-                            lab_number: r.lab_number,
-                            invoice_id: r.invoice?.id,
-                            invoice_number: r.invoice?.invoice_number,
-                            total: r.invoice?.total ?? 0,
-                            paid: r.invoice?.paid ?? 0,
-                            balance: r.invoice?.balance ?? 0,
-                          })).filter((x: any) => x.invoice_id);
-                        } catch {}
-                        setEditPatientModal({
-                          id: p.id,
-                          name: p.name || '',
-                          father_name: p.father_name || '',
-                          mobile: p.mobile || '',
-                          age_years: String(p.age_years ?? ''),
-                          gender: p.gender || 'Male',
-                          cnic: p.cnic || '',
-                          address: p.address || '',
-                          blood_group: p.blood_group || '',
-                          ghcc_number: p.ghcc_number || '',
-                          invoices: invs,
-                        });
+                          setEditRegData(det);
+                          setShowPopup(true);
+                        } catch (err: any) {
+                          showToast(err.message || 'Failed to load registration details');
+                        }
                       }}
                     >
                       Edit
@@ -743,17 +740,19 @@ export const PatientModule: React.FC = () => {
         <div className="modal-backdrop">
           <div className="modal-card">
             <div className="between" style={{ marginBottom: 12 }}>
-              <h2 style={{ margin: 0 }}>New Registration</h2>
-              <button type="button" className="small" onClick={() => setShowPopup(false)}>Close</button>
+              <h2 style={{ margin: 0 }}>{editRegData ? `Edit Registration — ${editRegData.name} (${editRegData.mr_number})` : 'New Registration'}</h2>
+              <button type="button" className="small" onClick={() => { setShowPopup(false); setEditRegData(null); }}>Close</button>
             </div>
             <RegistrationForm
+              initialEditData={editRegData}
               onSuccess={(res) => {
                 setShowPopup(false);
+                setEditRegData(null);
                 setHighlightedPatientId(res.patient_id);
-                showToast(`Registered ${res.lab_number}`);
+                showToast(res.updated ? `Updated ${res.lab_number}` : `Registered ${res.lab_number}`);
                 loadPatients();
               }}
-              onCancel={() => setShowPopup(false)}
+              onCancel={() => { setShowPopup(false); setEditRegData(null); }}
             />
           </div>
         </div>
