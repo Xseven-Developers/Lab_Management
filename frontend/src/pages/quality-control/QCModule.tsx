@@ -371,11 +371,11 @@ export const QCModule: React.FC = () => {
             <text x="6" y={yFor(mean + 3 * sd) + 4} fontSize="10" fill="#b91c1c">+3SD</text>
             <line x1="40" y1={yFor(mean - 3 * sd)} x2={svgW - 40} y2={yFor(mean - 3 * sd)} stroke="#b91c1c" strokeWidth="1" />
             <text x="6" y={yFor(mean - 3 * sd) + 4} fontSize="10" fill="#b91c1c">-3SD</text>
-            <polyline fill="none" stroke="var(--accent)" strokeWidth="2.5" points={pts} />
+            <polyline fill="none" stroke="#1d4ed8" strokeWidth="2.5" points={pts} />
             {chartRuns.map((r, i) => {
               const x = chartRuns.length > 1 ? 40 + (i / (chartRuns.length - 1)) * (svgW - 80) : svgW / 2;
               const y = yFor(r.obtained_value);
-              return <circle key={r.id} cx={x} cy={y} r="4.5" fill={r.status === 'Fail' ? '#b91c1c' : 'var(--accent)'} />;
+              return <circle key={r.id} cx={x} cy={y} r="4.5" fill={r.status === 'Fail' ? '#b91c1c' : '#1d4ed8'} />;
             })}
           </svg>
         </div>
