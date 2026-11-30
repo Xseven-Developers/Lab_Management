@@ -11,7 +11,8 @@ from app.db.models import (
     User, Role, RolePermission, Location, WorkflowRule, NumberingSetting,
     PrintTemplate, RegistrationFieldSetting, AuditLog, Laboratory, WhatsAppTemplate,
     LabSetting, Patient, Registration, Sample, Payment, HardwareAgent,
-    CriticalResult, Test, Parameter, TestParameter, ReferenceRange, TestCategory, ClientLabPayment
+    CriticalResult, Test, Parameter, TestParameter, ReferenceRange, TestCategory,
+    ClientLabPayment, CCNumberingSetting, PHCComplianceItem
 )
 from app.core.security import get_current_user, hash_password, create_access_token
 from app.core.permissions import MENU_CATALOG
@@ -243,6 +244,90 @@ def update_role_permissions(
         if allowed:
             db.add(RolePermission(role_id=role.id, menu_key="_actions", submenu_key="_actions", action=act_key, allowed=True))
     write_audit(db, user, "UPDATE_ROLE_PERMISSIONS", "role", role.name)
+    db.commit()
+    return {"updated": True}
+
+
+class RoleCreateIn(BaseModel):
+    name: str
+    code: Optional[str] = None
+
+
+@router.post("/roles")
+def create_role(payload: RoleCreateIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Role name is required")
+    code = (payload.code or name).strip().lower().replace(" ", "_")
+    if db.query(Role).filter(Role.lab_id == user.lab_id, Role.code == code).first():
+        raise HTTPException(status_code=400, detail=f"Role code '{code}' already exists")
+    r = Role(lab_id=user.lab_id, name=name, code=code, is_system=False)
+    db.add(r)
+    db.flush()
+    # Give basic dashboard overview permission by default
+    db.add(RolePermission(role_id=r.id, menu_key="dashboard", submenu_key="overview", action="view", allowed=True))
+    write_audit(db, user, "CREATE_ROLE", "role", name, new_value=code)
+    db.commit()
+    db.refresh(r)
+    return {"id": r.id, "name": r.name, "code": r.code, "is_system": r.is_system, "permissions": {"dashboard": ["overview"]}, "actions": {}}
+
+
+@router.put("/roles/{role_id}")
+def rename_role(role_id: int, payload: RoleCreateIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    r = db.query(Role).filter(Role.id == role_id, Role.lab_id == user.lab_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Role not found")
+    r.name = payload.name.strip()
+    if payload.code and not r.is_system:
+        r.code = payload.code.strip().lower().replace(" ", "_")
+    write_audit(db, user, "UPDATE_ROLE", "role", r.name)
+    db.commit()
+    return {"updated": True, "id": r.id, "name": r.name, "code": r.code}
+
+
+@router.delete("/roles/{role_id}")
+def delete_role(role_id: int, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    r = db.query(Role).filter(Role.id == role_id, Role.lab_id == user.lab_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Role not found")
+    if r.is_system:
+        raise HTTPException(status_code=400, detail="System roles cannot be deleted")
+    if db.query(User).filter(User.role_id == r.id).count() > 0:
+        raise HTTPException(status_code=400, detail="Reassign users before deleting this role")
+    db.query(RolePermission).filter(RolePermission.role_id == r.id).delete()
+    db.delete(r)
+    write_audit(db, user, "DELETE_ROLE", "role", r.name)
+    db.commit()
+    return {"deleted": True}
+
+
+class UserPermsOverrideIn(BaseModel):
+    allow: dict = {}
+    deny: dict = {}
+
+
+@router.get("/users/{target_user_id}/permissions")
+def get_user_custom_perms(target_user_id: int, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    u = db.query(User).filter(User.id == target_user_id, User.lab_id == user.lab_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    from app.core.permissions import get_user_permissions
+    custom = {"allow": {}, "deny": {}}
+    if u.custom_permissions_json:
+        try:
+            custom = json.loads(u.custom_permissions_json)
+        except Exception:
+            pass
+    return {"user_id": u.id, "custom": custom, "effective": get_user_permissions(db, u), "catalog": MENU_CATALOG}
+
+
+@router.put("/users/{target_user_id}/permissions")
+def update_user_custom_perms(target_user_id: int, payload: UserPermsOverrideIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    u = db.query(User).filter(User.id == target_user_id, User.lab_id == user.lab_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    u.custom_permissions_json = json.dumps({"allow": payload.allow, "deny": payload.deny})
+    write_audit(db, user, "UPDATE_USER_MENUS", "user", u.username, new_value=u.custom_permissions_json)
     db.commit()
     return {"updated": True}
 
@@ -740,6 +825,11 @@ def create_platform_lab(payload: PlatformLabCreateIn, user: User = Depends(requi
         ("doctor_show_profit", "true"),
         ("doctor_show_payments", "true"),
         ("doctor_show_samples", "true"),
+        ("payment_due_notify_enabled", "true"),
+        ("payment_due_notify_days", "7"),
+        ("payment_due_amount", ""),
+        ("payment_due_message", ""),
+        ("phc_reg_number", ""),
     ]:
         db.add(LabSetting(lab_id=lab.id, setting_key=sk, setting_value=sv, is_locked=True))
 
@@ -797,6 +887,30 @@ def update_platform_lab(lab_id: int, payload: PlatformLabUpdateIn, user: User = 
 def get_platform_lab_controls(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
     rules = db.query(WorkflowRule).filter(WorkflowRule.lab_id == lab_id).all()
     settings_rows = db.query(LabSetting).filter(LabSetting.lab_id == lab_id).all()
+    existing_keys = {s.setting_key for s in settings_rows}
+    defaults = [
+        ("max_collection_centers", "10"),
+        ("max_employees", "25"),
+        ("max_patients_monthly", "0"),
+        ("max_samples_monthly", "0"),
+        ("payment_due_notify_enabled", "true"),
+        ("payment_due_notify_days", "7"),
+        ("payment_due_amount", ""),
+        ("payment_due_message", ""),
+        ("doctor_show_profit", "true"),
+        ("doctor_show_payments", "true"),
+        ("doctor_show_samples", "true"),
+        ("phc_reg_number", ""),
+    ]
+    added = False
+    for dk, dv in defaults:
+        if dk not in existing_keys:
+            ns = LabSetting(lab_id=lab_id, setting_key=dk, setting_value=dv, is_locked=True)
+            db.add(ns)
+            settings_rows.append(ns)
+            added = True
+    if added:
+        db.commit()
     numbering = db.query(NumberingSetting).filter(NumberingSetting.lab_id == lab_id).all()
     reg_fields = db.query(RegistrationFieldSetting).filter(RegistrationFieldSetting.lab_id == lab_id).order_by(RegistrationFieldSetting.sort_order.asc()).all()
     return {
@@ -1394,3 +1508,250 @@ def delete_client_lab_payment(payment_id: int, user: User = Depends(require_tadm
     write_audit(db, user, "DELETE_CLIENT_PAYMENT", "client_lab_payment", str(payment_id))
     db.commit()
     return {"deleted": True}
+
+
+@router.post("/platform/laboratories/{lab_id}/roles")
+def platform_create_role(lab_id: int, payload: RoleCreateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Role name is required")
+    code = (payload.code or name).strip().lower().replace(" ", "_")
+    if db.query(Role).filter(Role.lab_id == lab_id, Role.code == code).first():
+        raise HTTPException(status_code=400, detail=f"Role code '{code}' already exists in lab")
+    r = Role(lab_id=lab_id, name=name, code=code, is_system=False)
+    db.add(r)
+    db.flush()
+    db.add(RolePermission(role_id=r.id, menu_key="dashboard", submenu_key="overview", action="view", allowed=True))
+    write_audit(db, user, "PLATFORM_CREATE_ROLE", "role", f"lab={lab_id}:{name}")
+    db.commit()
+    db.refresh(r)
+    return {"id": r.id, "name": r.name, "code": r.code, "is_system": r.is_system, "permissions": {"dashboard": ["overview"]}, "actions": {}}
+
+
+@router.put("/platform/laboratories/{lab_id}/roles/{role_id}")
+def platform_rename_role(lab_id: int, role_id: int, payload: RoleCreateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    r = db.query(Role).filter(Role.id == role_id, Role.lab_id == lab_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Role not found")
+    r.name = payload.name.strip()
+    if payload.code and not r.is_system:
+        r.code = payload.code.strip().lower().replace(" ", "_")
+    write_audit(db, user, "PLATFORM_UPDATE_ROLE", "role", f"lab={lab_id}:{r.name}")
+    db.commit()
+    return {"updated": True, "id": r.id, "name": r.name, "code": r.code}
+
+
+@router.delete("/platform/laboratories/{lab_id}/roles/{role_id}")
+def platform_delete_role(lab_id: int, role_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    r = db.query(Role).filter(Role.id == role_id, Role.lab_id == lab_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Role not found")
+    if r.is_system:
+        raise HTTPException(status_code=400, detail="System roles cannot be deleted")
+    if db.query(User).filter(User.role_id == r.id).count() > 0:
+        raise HTTPException(status_code=400, detail="Reassign employees before deleting this role")
+    db.query(RolePermission).filter(RolePermission.role_id == r.id).delete()
+    db.delete(r)
+    write_audit(db, user, "PLATFORM_DELETE_ROLE", "role", f"lab={lab_id}:{r.name}")
+    db.commit()
+    return {"deleted": True}
+
+
+@router.get("/platform/users/{target_user_id}/permissions")
+def platform_get_user_custom_perms(target_user_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    u = db.query(User).filter(User.id == target_user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    from app.core.permissions import get_user_permissions
+    custom = {"allow": {}, "deny": {}}
+    if u.custom_permissions_json:
+        try:
+            custom = json.loads(u.custom_permissions_json)
+        except Exception:
+            pass
+    return {"user_id": u.id, "username": u.username, "full_name": u.full_name, "custom": custom, "effective": get_user_permissions(db, u), "catalog": MENU_CATALOG}
+
+
+@router.put("/platform/users/{target_user_id}/permissions")
+def platform_update_user_custom_perms(target_user_id: int, payload: UserPermsOverrideIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    u = db.query(User).filter(User.id == target_user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    u.custom_permissions_json = json.dumps({"allow": payload.allow, "deny": payload.deny})
+    write_audit(db, user, "PLATFORM_UPDATE_USER_MENUS", "user", u.username, new_value=u.custom_permissions_json)
+    db.commit()
+    return {"updated": True}
+
+
+class CCNumberingUpsertIn(BaseModel):
+    location_id: int
+    kind: str  # MR | LAB | INV | RPT
+    prefix: str
+    frequency: str = "Daily"
+    next_value: int = 1001
+    is_locked_by_master: bool = False
+
+
+def _get_cc_numbering(db: Session, lab_id: int):
+    locs = {l.id: l for l in db.query(Location).filter(Location.lab_id == lab_id).all()}
+    rows = db.query(CCNumberingSetting).filter(CCNumberingSetting.lab_id == lab_id).all()
+    return [
+        {
+            "id": r.id,
+            "location_id": r.location_id,
+            "location_name": locs[r.location_id].name if r.location_id in locs else "",
+            "location_code": locs[r.location_id].code if r.location_id in locs else "",
+            "kind": r.kind,
+            "prefix": r.prefix,
+            "frequency": r.frequency,
+            "next_value": r.next_value,
+            "is_locked_by_master": bool(r.is_locked_by_master),
+        }
+        for r in rows
+    ]
+
+
+@router.get("/cc-numbering")
+def list_cc_numbering(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _get_cc_numbering(db, user.lab_id)
+
+
+@router.post("/cc-numbering")
+def upsert_cc_numbering(payload: CCNumberingUpsertIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    row = db.query(CCNumberingSetting).filter(
+        CCNumberingSetting.lab_id == user.lab_id,
+        CCNumberingSetting.location_id == payload.location_id,
+        CCNumberingSetting.kind == payload.kind.upper(),
+    ).first()
+    if row and row.is_locked_by_master and user.role.code != "tadmin":
+        raise HTTPException(status_code=403, detail="CC numbering locked by Master Administrator")
+    if not row:
+        row = CCNumberingSetting(
+            lab_id=user.lab_id,
+            location_id=payload.location_id,
+            kind=payload.kind.upper(),
+            prefix=payload.prefix.strip(),
+            frequency=payload.frequency,
+            next_value=payload.next_value,
+        )
+        db.add(row)
+    else:
+        row.prefix = payload.prefix.strip()
+        row.frequency = payload.frequency
+        row.next_value = payload.next_value
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "prefix": row.prefix, "next_value": row.next_value}
+
+
+@router.get("/platform/laboratories/{lab_id}/cc-numbering")
+def platform_list_cc_numbering(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    return _get_cc_numbering(db, lab_id)
+
+
+@router.post("/platform/laboratories/{lab_id}/cc-numbering")
+def platform_upsert_cc_numbering(lab_id: int, payload: CCNumberingUpsertIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    row = db.query(CCNumberingSetting).filter(
+        CCNumberingSetting.lab_id == lab_id,
+        CCNumberingSetting.location_id == payload.location_id,
+        CCNumberingSetting.kind == payload.kind.upper(),
+    ).first()
+    if not row:
+        row = CCNumberingSetting(
+            lab_id=lab_id,
+            location_id=payload.location_id,
+            kind=payload.kind.upper(),
+            prefix=payload.prefix.strip(),
+            frequency=payload.frequency,
+            next_value=payload.next_value,
+            is_locked_by_master=payload.is_locked_by_master,
+        )
+        db.add(row)
+    else:
+        row.prefix = payload.prefix.strip()
+        row.frequency = payload.frequency
+        row.next_value = payload.next_value
+        row.is_locked_by_master = payload.is_locked_by_master
+    write_audit(db, user, "PLATFORM_CC_NUMBERING", "cc_numbering", f"lab={lab_id}:loc={payload.location_id}:{payload.kind}")
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "prefix": row.prefix, "next_value": row.next_value}
+
+
+DEFAULT_PHC_STANDARDS = [
+    ("PHC-01", "Licensing & Governance", "Valid Punjab Healthcare Commission (PHC) Registration / License Displayed"),
+    ("PHC-02", "Quality Control", "Daily Internal Quality Control (IQC) with Westgard Multi-Rule Evaluation (1-2s, 1-3s, 2-2s, R-4s, 4-1s, 10-x)"),
+    ("PHC-03", "External QA", "Participation in EQAS / Proficiency Testing (PT) with Corrective Action Logs"),
+    ("PHC-04", "Equipment & Calibration", "Preventive Maintenance & Traceable Calibration Certificates for Analyzers & Centrifuges"),
+    ("PHC-05", "Biohazard & Safety", "Color-Coded Biohazard Waste Segregation (Red/Yellow/Sharps) & Spill Kit Available"),
+    ("PHC-06", "Reporting & Critical Values", "Critical Value Immediate Notification Log & Pathologist E-Sign / PMDC Reg Verification"),
+    ("PHC-07", "Temperature Monitoring", "Twice-Daily Refrigerator (2-8°C) & Freezer (-20°C) Temperature Charts"),
+    ("PHC-08", "Personnel & SOPs", "Documented Test SOPs, Sample Rejection Policy & Verified Qualified Technologist Roster"),
+]
+
+
+def _ensure_phc_items(db: Session, lab_id: int):
+    existing = db.query(PHCComplianceItem).filter(PHCComplianceItem.lab_id == lab_id).all()
+    existing_codes = {x.standard_code for x in existing}
+    added = False
+    for code, cat, title in DEFAULT_PHC_STANDARDS:
+        if code not in existing_codes:
+            db.add(PHCComplianceItem(lab_id=lab_id, standard_code=code, category=cat, title=title, status="Pending"))
+            added = True
+    if added:
+        db.commit()
+    return [
+        {
+            "id": x.id,
+            "standard_code": x.standard_code,
+            "category": x.category,
+            "title": x.title,
+            "status": x.status,
+            "due_date": x.due_date.isoformat() if x.due_date else None,
+            "evidence_note": x.evidence_note or "",
+            "updated_at": x.updated_at.isoformat(),
+        }
+        for x in db.query(PHCComplianceItem).filter(PHCComplianceItem.lab_id == lab_id).order_by(PHCComplianceItem.standard_code.asc()).all()
+    ]
+
+
+class PHCUpdateIn(BaseModel):
+    status: str
+    due_date: Optional[str] = None
+    evidence_note: Optional[str] = None
+
+
+@router.get("/phc-compliance")
+def get_phc_compliance(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return _ensure_phc_items(db, user.lab_id)
+
+
+@router.put("/phc-compliance/{item_id}")
+def update_phc_compliance(item_id: int, payload: PHCUpdateIn, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    x = db.query(PHCComplianceItem).filter(PHCComplianceItem.id == item_id, PHCComplianceItem.lab_id == user.lab_id).first()
+    if not x:
+        raise HTTPException(status_code=404, detail="PHC standard not found")
+    x.status = payload.status
+    x.due_date = date.fromisoformat(payload.due_date) if payload.due_date else None
+    x.evidence_note = payload.evidence_note
+    write_audit(db, user, "UPDATE_PHC_COMPLIANCE", "phc_compliance", x.standard_code, new_value=payload.status)
+    db.commit()
+    return {"updated": True}
+
+
+@router.get("/platform/laboratories/{lab_id}/phc-compliance")
+def platform_get_phc_compliance(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    return _ensure_phc_items(db, lab_id)
+
+
+@router.put("/platform/laboratories/{lab_id}/phc-compliance/{item_id}")
+def platform_update_phc_compliance(lab_id: int, item_id: int, payload: PHCUpdateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    x = db.query(PHCComplianceItem).filter(PHCComplianceItem.id == item_id, PHCComplianceItem.lab_id == lab_id).first()
+    if not x:
+        raise HTTPException(status_code=404, detail="PHC standard not found")
+    x.status = payload.status
+    x.due_date = date.fromisoformat(payload.due_date) if payload.due_date else None
+    x.evidence_note = payload.evidence_note
+    write_audit(db, user, "PLATFORM_UPDATE_PHC", "phc_compliance", f"lab={lab_id}:{x.standard_code}", new_value=payload.status)
+    db.commit()
+    return {"updated": True}

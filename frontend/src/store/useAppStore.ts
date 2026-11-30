@@ -15,6 +15,7 @@ export interface MeResponse {
   permissions: Record<string, string[]>;
   actions: Record<string, boolean>;
   menu_catalog: { menu: string; label: string; submenus: { key: string; label: string }[] }[];
+  billing_alert?: { is_due: boolean; days_remaining: number; expiry_date: string; due_amount: string; message: string } | null;
 }
 
 interface AppState {

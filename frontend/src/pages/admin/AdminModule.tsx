@@ -82,6 +82,19 @@ export const AdminModule: React.FC = () => {
   const [overrideUsersData, setOverrideUsersData] = useState<{ users: any[]; locations: any[] }>({ users: [], locations: [] });
   const [overrideRolesData, setOverrideRolesData] = useState<{ roles: any[] }>({ roles: [] });
   const [newScopedRuleModal, setNewScopedRuleModal] = useState<{ rule_key: string; label: string; scope_type: string; role_id: string; location_id: string } | null>(null);
+  const [roleModal, setRoleModal] = useState<{ scope: 'lab' | 'platform'; labId?: number; mode: 'create' | 'rename'; roleId?: number; name: string } | null>(null);
+  const [moduleRolesData, setModuleRolesData] = useState<{ roles: any[]; catalog: any[] }>({ roles: [], catalog: [] });
+  const [moduleUsersData, setModuleUsersData] = useState<{ users: any[]; locations: any[] }>({ users: [], locations: [] });
+  const [moduleRoleId, setModuleRoleId] = useState<string>('');
+  const [moduleUserId, setModuleUserId] = useState<string>('');
+  const [moduleUserCustom, setModuleUserCustom] = useState<{ allow: Record<string, string[]>; deny: Record<string, string[]> }>({ allow: {}, deny: {} });
+  const [ccNumbering, setCcNumbering] = useState<any[]>([]);
+  const [newCCNumModal, setNewCCNumModal] = useState<{ scope: 'lab' | 'platform'; labId?: number; location_id: string; kind: string; prefix: string; frequency: string; next_value: string } | null>(null);
+  const [platformCCNum, setPlatformCCNum] = useState<any[]>([]);
+  const [phcItems, setPhcItems] = useState<any[]>([]);
+  const [platformPhcItems, setPlatformPhcItems] = useState<any[]>([]);
+  const [labUserOverrideId, setLabUserOverrideId] = useState<string>('');
+  const [labUserCustom, setLabUserCustom] = useState<{ allow: Record<string, string[]>; deny: Record<string, string[]> }>({ allow: {}, deny: {} });
 
   const loadCentersAndUsers = () => {
     apiFetch<any[]>('/admin/locations').then(setLocations);
@@ -96,14 +109,22 @@ export const AdminModule: React.FC = () => {
     if (activeSub === 'centers') {
       loadCentersAndUsers();
     }
-    if (activeSub === 'users') {
+        if (activeSub === 'users') {
       apiFetch('/admin/roles').then((d) => {
         setRolesData(d);
         if (d.roles.length > 0) setSelectedRole(d.roles[0]);
       });
+      apiFetch<any[]>('/admin/users').then(setUsers).catch(() => {});
     }
     if (activeSub === 'workflow') apiFetch<any[]>('/admin/workflow-rules').then(setRules);
-    if (activeSub === 'numbering') apiFetch<any[]>('/admin/numbering').then(setNumbering);
+    if (activeSub === 'numbering') {
+      apiFetch<any[]>('/admin/numbering').then(setNumbering);
+      apiFetch<any[]>('/admin/cc-numbering').then(setCcNumbering).catch(() => {});
+      apiFetch<any[]>('/admin/locations').then(setLocations).catch(() => {});
+    }
+    if (activeSub === 'workspace') {
+      apiFetch<any[]>('/admin/phc-compliance').then(setPhcItems).catch(() => {});
+    }
     if (activeSub === 'reg-fields') apiFetch<any[]>('/admin/registration-fields').then(setRegFields);
     if (activeSub === 'audit') {
       apiFetch<any[]>('/admin/audit-logs').then(setAuditLogs);
@@ -139,39 +160,226 @@ export const AdminModule: React.FC = () => {
   useEffect(() => {
     if (activeSub === 'master-modules' && moduleLabId) {
       apiFetch<any>(`/admin/platform/laboratories/${moduleLabId}/modules`).then(setLabModules).catch(() => {});
+      apiFetch<any>(`/admin/platform/laboratories/${moduleLabId}/roles`).then((rd) => {
+        setModuleRolesData(rd);
+        const firstRid = rd.roles?.[0]?.id ? String(rd.roles[0].id) : '';
+        setModuleRoleId(firstRid);
+      }).catch(() => {});
+      apiFetch<any>(`/admin/platform/laboratories/${moduleLabId}/users`).then((ud) => {
+        setModuleUsersData(ud);
+        setModuleUserId('');
+      }).catch(() => {});
     }
   }, [activeSub, moduleLabId]);
+
+  useEffect(() => {
+    if (activeSub === 'master-modules' && moduleUserId) {
+      apiFetch<any>(`/admin/platform/users/${moduleUserId}/permissions`).then((d) => {
+        setModuleUserCustom(d.custom || { allow: {}, deny: {} });
+      }).catch(() => {});
+    }
+  }, [activeSub, moduleUserId]);
+
+  useEffect(() => {
+    if (activeSub === 'users' && labUserOverrideId) {
+      apiFetch<any>(`/admin/users/${labUserOverrideId}/permissions`).then((d) => {
+        setLabUserCustom(d.custom || { allow: {}, deny: {} });
+      }).catch(() => {});
+    }
+  }, [activeSub, labUserOverrideId]);
 
   useEffect(() => {
     if (activeSub === 'master-overrides' && overrideLabId) {
       apiFetch<any>(`/admin/platform/laboratories/${overrideLabId}/controls`).then(setOverrideControls).catch(() => {});
       apiFetch<any>(`/admin/platform/laboratories/${overrideLabId}/users`).then(setOverrideUsersData).catch(() => {});
       apiFetch<any>(`/admin/platform/laboratories/${overrideLabId}/roles`).then(setOverrideRolesData).catch(() => {});
+      apiFetch<any[]>(`/admin/platform/laboratories/${overrideLabId}/cc-numbering`).then(setPlatformCCNum).catch(() => {});
+      apiFetch<any[]>(`/admin/platform/laboratories/${overrideLabId}/phc-compliance`).then(setPlatformPhcItems).catch(() => {});
     }
   }, [activeSub, overrideLabId]);
 
+  const renderRoleAndCCModals = () => (
+    <>
+      {roleModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 420 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>{roleModal.mode === 'create' ? 'Create New Role' : 'Rename Role'}</h2>
+              <button type="button" className="small" onClick={() => setRoleModal(null)}>✕ Close</button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!roleModal.name.trim()) return;
+                try {
+                  if (roleModal.scope === 'lab') {
+                    if (roleModal.mode === 'create') {
+                      const created = await apiFetch<any>('/admin/roles', { method: 'POST', body: JSON.stringify({ name: roleModal.name }) });
+                      const d = await apiFetch('/admin/roles');
+                      setRolesData(d);
+                      setSelectedRole(d.roles.find((x: any) => x.id === created.id) || d.roles[0]);
+                      showToast(`Role '${roleModal.name}' created`);
+                    } else if (roleModal.roleId) {
+                      await apiFetch(`/admin/roles/${roleModal.roleId}`, { method: 'PUT', body: JSON.stringify({ name: roleModal.name }) });
+                      const d = await apiFetch('/admin/roles');
+                      setRolesData(d);
+                      setSelectedRole(d.roles.find((x: any) => x.id === roleModal.roleId) || d.roles[0]);
+                      showToast(`Role renamed to '${roleModal.name}'`);
+                    }
+                  } else if (roleModal.labId) {
+                    if (roleModal.mode === 'create') {
+                      const created = await apiFetch<any>(`/admin/platform/laboratories/${roleModal.labId}/roles`, { method: 'POST', body: JSON.stringify({ name: roleModal.name }) });
+                      const rd = await apiFetch<any>(`/admin/platform/laboratories/${roleModal.labId}/roles`);
+                      setModuleRolesData(rd);
+                      setLabRolesData(rd);
+                      setModuleRoleId(String(created.id));
+                      showToast(`Role '${roleModal.name}' created in lab`);
+                    } else if (roleModal.roleId) {
+                      await apiFetch(`/admin/platform/laboratories/${roleModal.labId}/roles/${roleModal.roleId}`, { method: 'PUT', body: JSON.stringify({ name: roleModal.name }) });
+                      const rd = await apiFetch<any>(`/admin/platform/laboratories/${roleModal.labId}/roles`);
+                      setModuleRolesData(rd);
+                      setLabRolesData(rd);
+                      showToast(`Role renamed to '${roleModal.name}'`);
+                    }
+                  }
+                  setRoleModal(null);
+                } catch (err: any) {
+                  showToast(err.message || 'Failed to save role');
+                }
+              }}
+            >
+              <label>
+                Role Name * (e.g. Molecular Biologist, Night Supervisor)
+                <input required value={roleModal.name} onChange={(e) => setRoleModal({ ...roleModal, name: e.target.value })} autoFocus />
+              </label>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setRoleModal(null)}>Cancel</button>
+                <button type="submit" className="primary">{roleModal.mode === 'create' ? 'Create Role' : 'Save Role Name'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {newCCNumModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 460 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Set Collection Center Numbering</h2>
+              <button type="button" className="small" onClick={() => setNewCCNumModal(null)}>✕ Close</button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const locList = newCCNumModal.scope === 'platform' ? overrideUsersData.locations : locations;
+                const locId = Number(newCCNumModal.location_id || locList[0]?.id || 0);
+                if (!locId) { showToast('Select a Collection Center'); return; }
+                const body = {
+                  location_id: locId,
+                  kind: newCCNumModal.kind,
+                  prefix: newCCNumModal.prefix,
+                  frequency: newCCNumModal.frequency,
+                  next_value: Number(newCCNumModal.next_value) || 1001,
+                  is_locked_by_master: newCCNumModal.scope === 'platform',
+                };
+                if (newCCNumModal.scope === 'platform' && newCCNumModal.labId) {
+                  await apiFetch(`/admin/platform/laboratories/${newCCNumModal.labId}/cc-numbering`, { method: 'POST', body: JSON.stringify(body) });
+                  const list = await apiFetch<any[]>(`/admin/platform/laboratories/${newCCNumModal.labId}/cc-numbering`);
+                  setPlatformCCNum(list);
+                } else {
+                  await apiFetch('/admin/cc-numbering', { method: 'POST', body: JSON.stringify(body) });
+                  const list = await apiFetch<any[]>('/admin/cc-numbering');
+                  setCcNumbering(list);
+                }
+                setNewCCNumModal(null);
+                showToast('CC numbering saved');
+              }}
+            >
+              <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <label style={{ gridColumn: '1 / -1' }}>
+                  Collection Center *
+                  <select value={newCCNumModal.location_id} onChange={(e) => setNewCCNumModal({ ...newCCNumModal, location_id: e.target.value })}>
+                    {(newCCNumModal.scope === 'platform' ? overrideUsersData.locations : locations).map((loc: any) => (
+                      <option key={loc.id} value={String(loc.id)}>{loc.name} ({loc.code})</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Document Kind
+                  <select value={newCCNumModal.kind} onChange={(e) => setNewCCNumModal({ ...newCCNumModal, kind: e.target.value })}>
+                    <option value="MR">MR Number</option>
+                    <option value="LAB">Lab / Sample Number</option>
+                    <option value="INV">Invoice Number</option>
+                    <option value="RPT">Report Number</option>
+                  </select>
+                </label>
+                <label>
+                  Frequency
+                  <select value={newCCNumModal.frequency} onChange={(e) => setNewCCNumModal({ ...newCCNumModal, frequency: e.target.value })}>
+                    <option>Daily</option>
+                    <option>Monthly</option>
+                    <option>Yearly</option>
+                  </select>
+                </label>
+                <label>
+                  Prefix * (e.g. GUL-LAB-)
+                  <input required value={newCCNumModal.prefix} onChange={(e) => setNewCCNumModal({ ...newCCNumModal, prefix: e.target.value })} />
+                </label>
+                <label>
+                  Next Value *
+                  <input type="number" min={1} required value={newCCNumModal.next_value} onChange={(e) => setNewCCNumModal({ ...newCCNumModal, next_value: e.target.value })} />
+                </label>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                <button type="button" onClick={() => setNewCCNumModal(null)}>Cancel</button>
+                <button type="submit" className="primary">Save CC Numbering</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
   if (activeSub === 'users') {
+    const roleEmployees = selectedRole ? users.filter((u) => u.role_id === selectedRole.id) : [];
+    const targetOverrideUser = roleEmployees.find((u) => String(u.id) === labUserOverrideId) || null;
     return (
       <div>
-        <h1>Users & Roles (Checkbox Matrix)</h1>
-        <div className="sub">Only checked menus & sub-menus are visible to the role</div>
-        <div className="row" style={{ marginBottom: 12 }}>
+        <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h1 style={{ margin: 0 }}>Roles &amp; User Menu Permissions</h1>
+            <div className="sub" style={{ marginBottom: 0 }}>Create or rename roles, set role menus, and grant/remove menus per individual employee</div>
+          </div>
+          <button type="button" className="primary" onClick={() => setRoleModal({ scope: 'lab', mode: 'create', name: '' })}>
+            + Create New Role
+          </button>
+        </div>
+        <div className="row" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 6 }}>
           {rolesData.roles.map((r: any) => (
             <button
               key={r.id}
               type="button"
               className={selectedRole?.id === r.id ? 'primary' : ''}
-              onClick={() => setSelectedRole(r)}
+              onClick={() => {
+                setSelectedRole(r);
+                setLabUserOverrideId('');
+              }}
             >
-              {r.name}
+              {r.name} ({r.code})
             </button>
           ))}
         </div>
 
         {selectedRole && (
-          <div className="panel">
-            <div className="between" style={{ marginBottom: 12 }}>
-              <h2 style={{ margin: 0 }}>{selectedRole.name}</h2>
+          <div className="panel" style={{ marginBottom: 14 }}>
+            <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+              <div className="row" style={{ gap: 8 }}>
+                <h2 style={{ margin: 0 }}>{selectedRole.name}</h2>
+                <button type="button" className="small" onClick={() => setRoleModal({ scope: 'lab', mode: 'rename', roleId: selectedRole.id, name: selectedRole.name })}>
+                  Rename Role
+                </button>
+              </div>
               <button
                 type="button"
                 className="primary"
@@ -183,10 +391,12 @@ export const AdminModule: React.FC = () => {
                       actions: selectedRole.actions,
                     }),
                   });
+                  const fresh = await apiFetch('/admin/roles');
+                  setRolesData(fresh);
                   showToast('Role permissions saved');
                 }}
               >
-                Save Permissions
+                Save Role Permissions
               </button>
             </div>
             <table>
@@ -256,6 +466,77 @@ export const AdminModule: React.FC = () => {
             </div>
           </div>
         )}
+
+        {selectedRole && (
+          <div className="panel">
+            <div className="between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <h2 style={{ margin: 0 }}>Employee-Wise Menu Override — {selectedRole.name}</h2>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>Grant extra menus or remove role menus for a specific user in this role</div>
+              </div>
+              <select value={labUserOverrideId} onChange={(e) => setLabUserOverrideId(e.target.value)} style={{ minWidth: 240 }}>
+                <option value="">Select Employee in {selectedRole.name}...</option>
+                {roleEmployees.map((u) => (
+                  <option key={u.id} value={String(u.id)}>{u.full_name} ({u.username})</option>
+                ))}
+              </select>
+            </div>
+            {targetOverrideUser && (
+              <div>
+                <div className="grid3" style={{ gap: 10, marginBottom: 12 }}>
+                  {rolesData.catalog.map((m: any) => (
+                    <div key={m.menu} style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 6 }}>
+                      <strong style={{ fontSize: 12.5 }}>{m.label}</strong>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                        {m.submenus.filter((s: any) => s.key !== 'tadmin').map((s: any) => {
+                          const roleHas = (selectedRole.permissions[m.menu] || []).includes(s.key);
+                          const isAllowed = (labUserCustom.allow?.[m.menu] || []).includes(s.key);
+                          const isDenied = (labUserCustom.deny?.[m.menu] || []).includes(s.key);
+                          const effectiveChecked = (roleHas || isAllowed) && !isDenied;
+                          return (
+                            <label key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                              <input
+                                type="checkbox"
+                                checked={effectiveChecked}
+                                onChange={(e) => {
+                                  const want = e.target.checked;
+                                  const nextAllow = { ...labUserCustom.allow };
+                                  const nextDeny = { ...labUserCustom.deny };
+                                  nextAllow[m.menu] = (nextAllow[m.menu] || []).filter((x) => x !== s.key);
+                                  nextDeny[m.menu] = (nextDeny[m.menu] || []).filter((x) => x !== s.key);
+                                  if (want && !roleHas) nextAllow[m.menu].push(s.key);
+                                  if (!want && roleHas) nextDeny[m.menu].push(s.key);
+                                  setLabUserCustom({ allow: nextAllow, deny: nextDeny });
+                                }}
+                              />
+                              {s.label}
+                              {isAllowed && <span className="tag green" style={{ fontSize: 9.5 }}>+Allow</span>}
+                              {isDenied && <span className="tag crit" style={{ fontSize: 9.5 }}>-Removed</span>}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={async () => {
+                    await apiFetch(`/admin/users/${targetOverrideUser.id}/permissions`, {
+                      method: 'PUT',
+                      body: JSON.stringify(labUserCustom),
+                    });
+                    showToast(`Saved custom menu access for ${targetOverrideUser.username}`);
+                  }}
+                >
+                  Save User Menu Override
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {renderRoleAndCCModals()}
       </div>
     );
   }
@@ -401,6 +682,8 @@ export const AdminModule: React.FC = () => {
             </div>
           </div>
         )}
+
+
       </div>
     );
   }
@@ -478,6 +761,50 @@ export const AdminModule: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        <div className="panel" style={{ marginTop: 14 }}>
+          <div className="between" style={{ marginBottom: 10 }}>
+            <div>
+              <h2 style={{ margin: 0 }}>Collection Center-Wise Numbering (MR / Lab / Invoice / Report)</h2>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>Assign custom prefixes and counters per Collection Center (overrides lab default)</div>
+            </div>
+            <button
+              type="button"
+              className="primary"
+              onClick={() =>
+                setNewCCNumModal({
+                  scope: 'lab',
+                  location_id: String(locations[0]?.id || ''),
+                  kind: 'LAB',
+                  prefix: 'CC-LAB-',
+                  frequency: 'Daily',
+                  next_value: '1001',
+                })
+              }
+            >
+              + Set CC Numbering
+            </button>
+          </div>
+          <table>
+            <thead><tr><th>Collection Center</th><th>Kind</th><th>Prefix</th><th>Frequency</th><th>Next Value</th></tr></thead>
+            <tbody>
+              {ccNumbering.length === 0 ? (
+                <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--muted)' }}>No CC-specific numbering overrides set yet. Using lab defaults above.</td></tr>
+              ) : (
+                ccNumbering.map((c) => (
+                  <tr key={c.id}>
+                    <td><strong>{c.location_name}</strong> <code>({c.location_code})</code></td>
+                    <td><strong>{c.kind}</strong></td>
+                    <td><code>{c.prefix}</code></td>
+                    <td>{c.frequency}</td>
+                    <td>{c.next_value}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        {renderRoleAndCCModals()}
       </div>
     );
   }
@@ -941,21 +1268,180 @@ export const AdminModule: React.FC = () => {
         </div>
         )}
 
-        {activeSub === 'master-modules' && (
+        {activeSub === 'master-modules' && (() => {
+          const selRole = moduleRolesData.roles.find((r) => String(r.id) === moduleRoleId) || moduleRolesData.roles[0] || null;
+          const roleUsers = selRole ? moduleUsersData.users.filter((u) => u.role_id === selRole.id) : [];
+          const selUser = roleUsers.find((u) => String(u.id) === moduleUserId) || null;
+          return (
           <div>
-            <h1>3. Menu &amp; Module Flags</h1>
-            <div className="sub">Toggle which modules are visible server-side for each laboratory</div>
+            <h1>3. Menu Access &amp; Module Flags (Lab → Role → User)</h1>
+            <div className="sub">Select Lab, enable/disable modules, create or rename Roles, and grant/remove menus per Employee</div>
             <div className="panel" style={{ marginBottom: 14 }}>
-              <label style={{ maxWidth: 360 }}>
-                Select Laboratory
-                <select value={moduleLabId} onChange={(e) => setModuleLabId(e.target.value)}>
-                  {labs.map((l) => (
-                    <option key={l.id} value={String(l.id)}>{l.code} — {l.name}</option>
-                  ))}
-                </select>
-              </label>
+              <div className="grid3" style={{ gap: 12, alignItems: 'flex-end' }}>
+                <label style={{ margin: 0 }}>
+                  Step 1: Select Laboratory
+                  <select value={moduleLabId} onChange={(e) => setModuleLabId(e.target.value)}>
+                    {labs.map((l) => (
+                      <option key={l.id} value={String(l.id)}>{l.code} — {l.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label style={{ margin: 0 }}>
+                  Step 2: Select Role ({moduleRolesData.roles.length})
+                  <select
+                    value={selRole ? String(selRole.id) : ''}
+                    onChange={(e) => {
+                      setModuleRoleId(e.target.value);
+                      setModuleUserId('');
+                    }}
+                  >
+                    {moduleRolesData.roles.map((r) => (
+                      <option key={r.id} value={String(r.id)}>{r.name} ({r.code})</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="small primary"
+                    onClick={() => setRoleModal({ scope: 'platform', labId: Number(moduleLabId), mode: 'create', name: '' })}
+                  >
+                    + New Role
+                  </button>
+                  {selRole && (
+                    <button
+                      type="button"
+                      className="small"
+                      onClick={() => setRoleModal({ scope: 'platform', labId: Number(moduleLabId), mode: 'rename', roleId: selRole.id, name: selRole.name })}
+                    >
+                      Rename Role
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
+
+            {selRole && (
+              <div className="panel" style={{ marginBottom: 14 }}>
+                <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <h3 style={{ margin: 0 }}>Step 3: User-Wise Menu Access in {selRole.name}</h3>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      Pick an employee in {selRole.name} to grant extra menus or remove role menus for that specific user
+                    </div>
+                  </div>
+                  <select value={moduleUserId} onChange={(e) => setModuleUserId(e.target.value)} style={{ minWidth: 260 }}>
+                    <option value="">-- Configure Role Default ({selRole.name}) --</option>
+                    {roleUsers.map((u) => (
+                      <option key={u.id} value={String(u.id)}>{u.full_name} ({u.username}) — {u.location_name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {!selUser ? (
+                  <div>
+                    <div className="grid3" style={{ gap: 10, marginBottom: 12 }}>
+                      {moduleRolesData.catalog.map((m: any) => (
+                        <div key={m.menu} style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 6 }}>
+                          <strong style={{ fontSize: 12.5 }}>{m.label}</strong>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                            {m.submenus.filter((s: any) => s.key !== 'tadmin').map((s: any) => {
+                              const checked = (selRole.permissions?.[m.menu] || []).includes(s.key);
+                              return (
+                                <label key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      const cur = selRole.permissions?.[m.menu] || [];
+                                      const nextSubs = e.target.checked ? [...cur, s.key] : cur.filter((x: string) => x !== s.key);
+                                      const nextRole = { ...selRole, permissions: { ...selRole.permissions, [m.menu]: nextSubs } };
+                                      setModuleRolesData({
+                                        ...moduleRolesData,
+                                        roles: moduleRolesData.roles.map((r) => (r.id === nextRole.id ? nextRole : r)),
+                                      });
+                                    }}
+                                  />
+                                  {s.label}
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={async () => {
+                        await apiFetch(`/admin/platform/laboratories/${moduleLabId}/roles/${selRole.id}/permissions`, {
+                          method: 'PUT',
+                          body: JSON.stringify({ permissions: selRole.permissions, actions: selRole.actions }),
+                        });
+                        showToast(`Saved menu permissions for role ${selRole.name}`);
+                      }}
+                    >
+                      Save Role Menu Permissions
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="grid3" style={{ gap: 10, marginBottom: 12 }}>
+                      {moduleRolesData.catalog.map((m: any) => (
+                        <div key={m.menu} style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 6 }}>
+                          <strong style={{ fontSize: 12.5 }}>{m.label}</strong>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                            {m.submenus.filter((s: any) => s.key !== 'tadmin').map((s: any) => {
+                              const roleHas = (selRole.permissions?.[m.menu] || []).includes(s.key);
+                              const isAllowed = (moduleUserCustom.allow?.[m.menu] || []).includes(s.key);
+                              const isDenied = (moduleUserCustom.deny?.[m.menu] || []).includes(s.key);
+                              const effective = (roleHas || isAllowed) && !isDenied;
+                              return (
+                                <label key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={effective}
+                                    onChange={(e) => {
+                                      const want = e.target.checked;
+                                      const nextAllow = { ...moduleUserCustom.allow };
+                                      const nextDeny = { ...moduleUserCustom.deny };
+                                      nextAllow[m.menu] = (nextAllow[m.menu] || []).filter((x) => x !== s.key);
+                                      nextDeny[m.menu] = (nextDeny[m.menu] || []).filter((x) => x !== s.key);
+                                      if (want && !roleHas) nextAllow[m.menu].push(s.key);
+                                      if (!want && roleHas) nextDeny[m.menu].push(s.key);
+                                      setModuleUserCustom({ allow: nextAllow, deny: nextDeny });
+                                    }}
+                                  />
+                                  {s.label}
+                                  {isAllowed && <span className="tag green" style={{ fontSize: 9.5 }}>+Allow</span>}
+                                  {isDenied && <span className="tag crit" style={{ fontSize: 9.5 }}>-Removed</span>}
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={async () => {
+                        await apiFetch(`/admin/platform/users/${selUser.id}/permissions`, {
+                          method: 'PUT',
+                          body: JSON.stringify(moduleUserCustom),
+                        });
+                        showToast(`Saved per-user menu access for ${selUser.username}`);
+                      }}
+                    >
+                      Save User Menu Access ({selUser.username})
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="panel">
+              <h3 style={{ marginTop: 0 }}>Lab-Level Module Feature Flags</h3>
               <div className="grid3" style={{ gap: 10, marginBottom: 14 }}>
                 {labModules.modules.map((m) => (
                   <label
@@ -998,7 +1484,8 @@ export const AdminModule: React.FC = () => {
               </button>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {activeSub === 'master-overrides' && (
           <div>
@@ -1119,6 +1606,83 @@ export const AdminModule: React.FC = () => {
                   Save All Overrides &amp; Locks
                 </button>
               </div>
+            </div>
+
+            <div className="panel" style={{ marginBottom: 14 }}>
+              <div className="between" style={{ marginBottom: 10 }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>CC-Wise Numbering Prefixes (MR / Lab / Invoice / Report)</h3>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>Control per-Collection-Center prefixes for this lab</div>
+                </div>
+                <button
+                  type="button"
+                  className="small primary"
+                  onClick={() =>
+                    setNewCCNumModal({
+                      scope: 'platform',
+                      labId: Number(overrideLabId),
+                      location_id: String(overrideUsersData.locations?.[0]?.id || ''),
+                      kind: 'LAB',
+                      prefix: 'CC-LAB-',
+                      frequency: 'Daily',
+                      next_value: '1001',
+                    })
+                  }
+                >
+                  + Set CC Numbering
+                </button>
+              </div>
+              <table>
+                <thead><tr><th>Collection Center</th><th>Kind</th><th>Prefix</th><th>Next Value</th></tr></thead>
+                <tbody>
+                  {platformCCNum.length === 0 ? (
+                    <tr><td colSpan={4} style={{ textAlign: 'center', color: 'var(--muted)' }}>No CC-wise numbering set for this lab yet.</td></tr>
+                  ) : (
+                    platformCCNum.map((c) => (
+                      <tr key={c.id}>
+                        <td><strong>{c.location_name}</strong> ({c.location_code})</td>
+                        <td>{c.kind}</td>
+                        <td><code>{c.prefix}</code></td>
+                        <td>{c.next_value}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="panel">
+              <h3 style={{ marginTop: 0 }}>PHC (Punjab Healthcare Commission) Compliance Control</h3>
+              <table>
+                <thead><tr><th>Code</th><th>Category</th><th>Requirement</th><th>Status</th></tr></thead>
+                <tbody>
+                  {platformPhcItems.map((it) => (
+                    <tr key={it.id}>
+                      <td><code>{it.standard_code}</code></td>
+                      <td>{it.category}</td>
+                      <td>{it.title}</td>
+                      <td>
+                        <select
+                          value={it.status}
+                          onChange={async (e) => {
+                            const nextSt = e.target.value;
+                            await apiFetch(`/admin/platform/laboratories/${overrideLabId}/phc-compliance/${it.id}`, {
+                              method: 'PUT',
+                              body: JSON.stringify({ status: nextSt, due_date: it.due_date, evidence_note: it.evidence_note }),
+                            });
+                            setPlatformPhcItems(platformPhcItems.map((x) => (x.id === it.id ? { ...x, status: nextSt } : x)));
+                            showToast(`PHC ${it.standard_code} updated to ${nextSt}`);
+                          }}
+                        >
+                          <option value="Compliant">Compliant</option>
+                          <option value="In Progress">In Progress</option>
+                          <option value="Pending">Pending</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
@@ -2333,6 +2897,7 @@ export const AdminModule: React.FC = () => {
             </div>
           </div>
         )}
+        {renderRoleAndCCModals()}
       </div>
     );
   }
@@ -2531,6 +3096,54 @@ export const AdminModule: React.FC = () => {
               </div>
             ))}
           </div>
+        </div>
+
+        <div className="panel">
+          <h3>PHC (Punjab Healthcare Commission) Mandatory Compliance Standards</h3>
+          <div className="sub" style={{ marginBottom: 10 }}>Track mandatory PHC diagnostic licensing, EQAS, biohazard waste, calibration, temperature &amp; SOP requirements</div>
+          <table>
+            <thead><tr><th>Standard</th><th>Category</th><th>PHC Requirement</th><th>Status</th><th>Evidence / Remarks</th></tr></thead>
+            <tbody>
+              {phcItems.map((it) => (
+                <tr key={it.id}>
+                  <td><code>{it.standard_code}</code></td>
+                  <td>{it.category}</td>
+                  <td>{it.title}</td>
+                  <td>
+                    <select
+                      value={it.status}
+                      onChange={async (e) => {
+                        const st = e.target.value;
+                        await apiFetch(`/admin/phc-compliance/${it.id}`, {
+                          method: 'PUT',
+                          body: JSON.stringify({ status: st, due_date: it.due_date, evidence_note: it.evidence_note }),
+                        });
+                        setPhcItems(phcItems.map((x) => (x.id === it.id ? { ...x, status: st } : x)));
+                        showToast(`PHC ${it.standard_code} marked ${st}`);
+                      }}
+                    >
+                      <option value="Compliant">Compliant</option>
+                      <option value="In Progress">In Progress</option>
+                      <option value="Pending">Pending</option>
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      defaultValue={it.evidence_note || ''}
+                      placeholder="Add cert/log reference..."
+                      onBlur={async (e) => {
+                        await apiFetch(`/admin/phc-compliance/${it.id}`, {
+                          method: 'PUT',
+                          body: JSON.stringify({ status: it.status, due_date: it.due_date, evidence_note: e.target.value }),
+                        });
+                        showToast('Saved PHC compliance evidence');
+                      }}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
     );

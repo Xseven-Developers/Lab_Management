@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { apiFetch, apiDownload, apiUpload } from '../../api/client';
 import { CenterPaymentsChart } from '../../components/charts/CenterPaymentsChart';
 import { useAppStore } from '../../store/useAppStore';
+import { ReportRenderer } from '../../components/ui/ReportRenderer';
 import { printSection } from '../../utils/lab';
 
 interface ElementToggles {
@@ -275,7 +276,14 @@ export const ReportsModule: React.FC = () => {
                   <td><BarcodeBars code={r.report_number} /></td>
                   <td style={{ textAlign: 'right' }}>
                     <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                      <button type="button" className="small" onClick={() => setViewReport(r)}>
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={async () => {
+                          const det = await apiFetch<any>(`/reports/${r.id}/preview`);
+                          setViewReport(det);
+                        }}
+                      >
                         View Online
                       </button>
                       <button
@@ -302,37 +310,12 @@ export const ReportsModule: React.FC = () => {
 
         {viewReport && (
           <div className="modal-backdrop" onClick={() => setViewReport(null)}>
-            <div className="modal-card" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-card" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
               <div className="between" style={{ marginBottom: 12 }}>
-                <h3 style={{ margin: 0 }}>Online Report — {viewReport.report_number}</h3>
-                <button type="button" className="small" onClick={() => setViewReport(null)}>×</button>
+                <h3 style={{ margin: 0 }}>Online Report — {viewReport.report_number || viewReport.lab_number}</h3>
+                <button type="button" className="small" onClick={() => setViewReport(null)}>✕ Close</button>
               </div>
-              <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 16, background: '#fff', color: '#111' }}>
-                <div className="between" style={{ borderBottom: '2px solid #1d4ed8', paddingBottom: 8, marginBottom: 10 }}>
-                  <div>
-                    <strong style={{ fontSize: 16, color: '#1d4ed8' }}>City Diagnostic Lab</strong>
-                    <div style={{ fontSize: 11, color: '#555' }}>Online Verified Report Portal</div>
-                  </div>
-                  <BarcodeBars code={viewReport.report_number} />
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: 13, marginBottom: 12 }}>
-                  <div><strong>Patient:</strong> {viewReport.patient_name}</div>
-                  <div><strong>MR No:</strong> {viewReport.mr_number}</div>
-                  <div><strong>Lab No:</strong> {viewReport.lab_number}</div>
-                  <div><strong>Status:</strong> {viewReport.status} (v{viewReport.version_no || 1})</div>
-                  <div style={{ gridColumn: '1 / -1' }}><strong>Tests:</strong> {viewReport.tests}</div>
-                </div>
-              </div>
-              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14, gap: 8 }}>
-                <button type="button" onClick={() => setViewReport(null)}>Close</button>
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => apiDownload(`/reports/${viewReport.id}/pdf`, `${viewReport.report_number}.pdf`)}
-                >
-                  Download Report PDF
-                </button>
-              </div>
+              <ReportRenderer detail={viewReport} printId="online-report-modal-print" />
             </div>
           </div>
         )}

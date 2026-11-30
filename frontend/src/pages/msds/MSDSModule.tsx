@@ -27,6 +27,7 @@ export const MSDSModule: React.FC = () => {
     tat_hours: string;
     base_rate: string;
     report_template: string;
+    report_body_style: string;
     is_active: boolean;
     parameters: {
       parameter_id?: number;
@@ -496,6 +497,7 @@ export const MSDSModule: React.FC = () => {
       tat_hours: '6',
       base_rate: '500',
       report_template: 'Standard laboratory A4',
+      report_body_style: 'Standard Table',
       is_active: true,
       parameters: [
         {
@@ -537,6 +539,7 @@ export const MSDSModule: React.FC = () => {
       tat_hours: String(d.tat_hours ?? 6),
       base_rate: String(d.base_rate ?? 0),
       report_template: d.report_template || 'Standard laboratory A4',
+      report_body_style: d.report_body_style || 'Standard Table',
       is_active: d.is_active !== false,
       parameters: (d.parameters || []).map((p: any, i: number) => ({
         parameter_id: p.parameter_id,
@@ -1048,6 +1051,19 @@ export const MSDSModule: React.FC = () => {
                   <datalist id="method-list-opts">
                     {methodsList.map((m) => <option key={m} value={m} />)}
                   </datalist>
+                </label>
+                <label>
+                  Report Body Graphic Template
+                  <select
+                    value={editorModal.report_body_style}
+                    onChange={(e) => setEditorModal({ ...editorModal, report_body_style: e.target.value })}
+                  >
+                    <option value="Standard Table">Standard Table (PHC Clinical)</option>
+                    <option value="Trend Cards">Graphical Trend Cards (Sparklines)</option>
+                    <option value="Range Bars">Range Slider Bars (Optimal / High)</option>
+                    <option value="Trend Slope">Historical Trend Slope</option>
+                    <option value="Lipid Risk">Lipid / Metabolic Risk Graphic</option>
+                  </select>
                 </label>
                 <label>
                   Report template
@@ -1703,6 +1719,7 @@ export const MSDSModule: React.FC = () => {
                       tat_hours: Math.max(0, Number(editorModal.tat_hours) || 6),
                       base_rate: Math.max(0, Number(editorModal.base_rate) || 0),
                       report_template: editorModal.report_template,
+                      report_body_style: editorModal.report_body_style,
                       is_active: editorModal.is_active,
                       parameters: paramsPayload,
                       interpretations: editorModal.interpretations

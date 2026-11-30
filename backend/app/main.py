@@ -53,6 +53,8 @@ def on_startup():
             "ALTER TABLE workflow_rules ADD COLUMN scope_type VARCHAR(30) DEFAULT 'lab'",
             "ALTER TABLE workflow_rules ADD COLUMN role_id INTEGER",
             "ALTER TABLE workflow_rules ADD COLUMN location_id INTEGER",
+            "ALTER TABLE users ADD COLUMN custom_permissions_json TEXT",
+            "ALTER TABLE tests ADD COLUMN report_body_style VARCHAR(40) DEFAULT 'Standard Table'",
         ):
             try:
                 conn.execute(text(stmt))

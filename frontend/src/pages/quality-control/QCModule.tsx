@@ -277,7 +277,7 @@ export const QCModule: React.FC = () => {
       <div className="between" style={{ marginBottom: 12 }}>
         <div>
           <h1 style={{ margin: 0 }}>QC Runs &amp; Levey-Jennings Chart</h1>
-          <div className="sub" style={{ marginBottom: 0 }}>Automatic Westgard rules (1-2s, 1-3s, 2-2s, R-4s)</div>
+          <div className="sub" style={{ marginBottom: 0 }}>Standardized Westgard Multi-Rule QC (1-2s Warning; 1-3s, 2-2s, R-4s, 4-1s, 10-x Reject)</div>
         </div>
         <button type="button" className="primary" onClick={() => setShowLotModal(true)}>
           + New QC Lot
@@ -316,6 +316,14 @@ export const QCModule: React.FC = () => {
           >
             Record QC Run
           </button>
+        </div>
+        <div className="row" style={{ gap: 6, marginTop: 10, flexWrap: 'wrap', fontSize: 11.5 }}>
+          <span className="tag amber">1-2s: ±2SD Warning</span>
+          <span className="tag crit">1-3s: ±3SD Random Reject</span>
+          <span className="tag crit">2-2s: 2 Consecutive &gt;2SD Systematic</span>
+          <span className="tag crit">R-4s: 4SD Range Between Runs</span>
+          <span className="tag crit">4-1s: 4 Consecutive &gt;1SD Trend</span>
+          <span className="tag crit">10-x: 10 Consecutive Same Side Bias</span>
         </div>
       </div>
 

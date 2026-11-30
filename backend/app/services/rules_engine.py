@@ -142,23 +142,32 @@ def evaluate_westgard(
     recent_runs: List[QCRun],
 ) -> Tuple[str, Optional[str]]:
     """
-    Scope §11.1 Westgard rules:
-    - 1-3s: |z| > 3 -> Fail
+    Full Westgard Multi-Rule QC Evaluation:
+    - 1-3s: |z| > 3 -> Fail (Random error)
+    - 2-2s: two consecutive runs > +2SD or < -2SD -> Fail (Systematic shift)
+    - R-4s: difference between two consecutive runs > 4SD -> Fail (Random error)
+    - 4-1s: four consecutive runs exceed +1SD or -1SD on same side -> Fail (Systematic trend)
+    - 10-x: ten consecutive runs fall on the same side of the mean -> Fail (Systematic bias)
     - 1-2s: |z| > 2 -> Warning
-    - 2-2s: two consecutive runs > +2SD or < -2SD -> Fail
-    - R-4s: range between two consecutive runs > 4SD -> Fail
     """
     if sd == 0:
         return "Pass", None
     z = (obtained - mean) / sd
     if abs(z) > Decimal("3"):
         return "Fail", "1-3s (reject)"
-    if recent_runs:
-        prev_z = (Decimal(recent_runs[0].obtained_value) - mean) / sd
+    z_series = [z] + [(Decimal(r.obtained_value) - mean) / sd for r in recent_runs]
+    if len(z_series) >= 2:
+        prev_z = z_series[1]
         if (z > Decimal("2") and prev_z > Decimal("2")) or (z < Decimal("-2") and prev_z < Decimal("-2")):
             return "Fail", "2-2s (reject)"
         if abs(z - prev_z) > Decimal("4"):
             return "Fail", "R-4s (reject)"
+    if len(z_series) >= 4:
+        if all(x > Decimal("1") for x in z_series[:4]) or all(x < Decimal("-1") for x in z_series[:4]):
+            return "Fail", "4-1s (reject)"
+    if len(z_series) >= 10:
+        if all(x > Decimal("0") for x in z_series[:10]) or all(x < Decimal("0") for x in z_series[:10]):
+            return "Fail", "10-x (reject)"
     if abs(z) > Decimal("2"):
         return "Warning", "1-2s (warning)"
     return "Pass", None

@@ -482,6 +482,76 @@ def test_client_payments_doctor_portal_and_public_report(client: TestClient):
         assert "overall_status" in pub.json() and "estimated_ready_at" in pub.json()
 
 
+def test_qa_roles_user_menus_cc_numbering_phc_westgard_and_graphic_pdf(client: TestClient):
+    import uuid
+    from datetime import date, timedelta
+
+    tadmin_token = _login(client, "techadmin", "tech123")
+    th = {"Authorization": f"Bearer {tadmin_token}"}
+    super_token = _login(client, "admin", "admin123")
+    sh = {"Authorization": f"Bearer {super_token}"}
+
+    # 1. Roles Create & Rename (both Lab Admin & Master Admin)
+    rc_name = f"CustomQA_{uuid.uuid4().hex[:4]}"
+    r_res = client.post("/api/v1/admin/roles", headers=sh, json={"name": rc_name})
+    assert r_res.status_code == 200
+    rid = r_res.json()["id"]
+    ren = client.put(f"/api/v1/admin/roles/{rid}", headers=sh, json={"name": f"{rc_name}_Renamed"})
+    assert ren.status_code == 200 and ren.json()["name"] == f"{rc_name}_Renamed"
+    roles_all = client.get("/api/v1/admin/roles", headers=sh).json()["roles"]
+    assert any(r["id"] == rid and r["name"] == f"{rc_name}_Renamed" for r in roles_all)
+    assert client.delete(f"/api/v1/admin/roles/{rid}", headers=sh).status_code == 200
+
+    # 2. Per-User Menu Override (Lab -> Role -> User -> Grant/Remove Menus)
+    udata = client.get("/api/v1/admin/platform/laboratories/1/users", headers=th).json()
+    cashier_u = next(u for u in udata["users"] if u["username"] == "cashier")
+    ov_res = client.put(
+        f"/api/v1/admin/platform/users/{cashier_u['id']}/permissions",
+        headers=th,
+        json={"allow": {"reports": ["analytics"]}, "deny": {"patient": ["list"]}},
+    )
+    assert ov_res.status_code == 200
+    c_token = _login(client, "cashier", "cashier123")
+    c_me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {c_token}"}).json()
+    assert "analytics" in c_me["permissions"].get("reports", [])
+    assert "list" not in c_me["permissions"].get("patient", [])
+    # Clean up override
+    client.put(f"/api/v1/admin/platform/users/{cashier_u['id']}/permissions", headers=th, json={"allow": {}, "deny": {}})
+
+    # 3. CC-wise Numbering & PHC Compliance
+    locs = client.get("/api/v1/admin/locations", headers=sh).json()
+    cc_set = client.post(
+        "/api/v1/admin/cc-numbering",
+        headers=sh,
+        json={"location_id": locs[0]["id"], "kind": "INV", "prefix": "QAINV-", "frequency": "Daily", "next_value": 5001},
+    )
+    assert cc_set.status_code == 200
+    cc_list = client.get("/api/v1/admin/cc-numbering", headers=sh).json()
+    assert any(x["prefix"] == "QAINV-" for x in cc_list)
+
+    phc_items = client.get("/api/v1/admin/phc-compliance", headers=sh).json()
+    assert len(phc_items) >= 8
+    phc_up = client.put(f"/api/v1/admin/phc-compliance/{phc_items[0]['id']}", headers=sh, json={"status": "Compliant", "evidence_note": "PHC-CERT-01"})
+    assert phc_up.status_code == 200
+
+    # 4. Payment Due Notification Banner before due date
+    soon = (date.today() + timedelta(days=3)).isoformat()
+    client.patch("/api/v1/admin/platform/laboratories/1", headers=th, json={"subscription_expiry": soon})
+    me_due = client.get("/api/v1/auth/me", headers=sh).json()
+    assert me_due["billing_alert"] is not None and me_due["billing_alert"]["is_due"] is True
+    # Reset expiry to far future so no test noise
+    client.patch("/api/v1/admin/platform/laboratories/1", headers=th, json={"subscription_expiry": (date.today() + timedelta(days=365)).isoformat()})
+
+    # 5. Graphical Report Preview & Graphical PDF Sync
+    rpts = client.get("/api/v1/reports", headers=sh).json()
+    if rpts:
+        rid_pdf = rpts[0]["id"]
+        prev = client.get(f"/api/v1/reports/{rid_pdf}/preview", headers=sh)
+        assert prev.status_code == 200 and "lab_info" in prev.json()
+        pdf_res = client.get(f"/api/v1/reports/{rid_pdf}/pdf?body_style=Range+Bars", headers=sh)
+        assert pdf_res.status_code == 200 and pdf_res.content[:4] == b"%PDF"
+
+
 
 
 

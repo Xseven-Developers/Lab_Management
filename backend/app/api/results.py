@@ -12,8 +12,11 @@ from app.db.session import get_db
 from app.db.models import (
     User, Registration, RegistrationTest, TestParameter, Parameter,
     Result, ResultVersion, Verification, CriticalResult, Report,
-    WorkflowRule, QCRun, QCLot, Sample, Patient
+    WorkflowRule, QCRun, QCLot, Sample, Patient, PrintTemplate,
+    Laboratory, LabSetting
 )
+import json
+from reportlab.lib import colors
 from app.core.security import get_current_user, resolve_location_scope
 from app.core.permissions import require_action
 from app.services.rules_engine import evaluate_flag
@@ -211,6 +214,25 @@ def get_registration_results(
                     .order_by(Result.entered_at.desc())
                     .first()
                 ),
+                "history_series": [
+                    {
+                        "date": h_row.entered_at.strftime("%d %b %y") if h_row.entered_at else "",
+                        "value_text": h_row.value_text,
+                        "value_num": float(h_row.value_text)
+                        if (h_row.value_text and h_row.value_text.replace(".", "", 1).replace("-", "", 1).isdigit())
+                        else None,
+                    }
+                    for h_row in db.query(Result)
+                    .join(RegistrationTest, Result.registration_test_id == RegistrationTest.id)
+                    .join(Registration, RegistrationTest.registration_id == Registration.id)
+                    .filter(
+                        Registration.patient_id == pat.id,
+                        Result.parameter_id == p.id,
+                        Result.value_text != "",
+                    )
+                    .order_by(Result.entered_at.asc())
+                    .all()
+                ][-5:],
             })
         # If test has no parameters (e.g. Blood Group), provide a single virtual/direct entry
         if not params_out and rt.test.code == "BG":
@@ -228,6 +250,7 @@ def get_registration_results(
             "test_id": rt.test_id,
             "test_code": rt.test.code,
             "test_name": rt.test.name,
+            "report_body_style": getattr(rt.test, "report_body_style", None) or "Standard Table",
             "status": rt.status,
             "entered_at": rt.entered_at.isoformat() if rt.entered_at else None,
             "verified_at": rt.verified_at.isoformat() if rt.verified_at else None,
@@ -237,6 +260,20 @@ def get_registration_results(
                 {"action": v.action, "comment": v.comment, "at": v.at.isoformat()} for v in ver_hist
             ],
         })
+
+    lab_obj = db.query(Laboratory).filter(Laboratory.id == reg.lab_id).first()
+    phc_row = db.query(LabSetting).filter(LabSetting.lab_id == reg.lab_id, LabSetting.setting_key == "phc_reg_number").first()
+    tpl_obj = (
+        db.query(PrintTemplate).filter(PrintTemplate.lab_id == reg.lab_id, PrintTemplate.location_id == reg.location_id, PrintTemplate.is_default == True).first()
+        or db.query(PrintTemplate).filter(PrintTemplate.lab_id == reg.lab_id, PrintTemplate.is_default == True).first()
+        or db.query(PrintTemplate).filter(PrintTemplate.lab_id == reg.lab_id).first()
+    )
+    tpl_cfg = {}
+    if tpl_obj and tpl_obj.config_json:
+        try:
+            tpl_cfg = json.loads(tpl_obj.config_json)
+        except Exception:
+            tpl_cfg = {}
 
     return {
         "registration_id": reg.id,
@@ -252,6 +289,17 @@ def get_registration_results(
         "report_id": rpt.id if rpt else None,
         "report_number": rpt.report_number if rpt else None,
         "report_status": rpt.status if rpt else "Draft",
+        "lab_info": {
+            "name": lab_obj.name if lab_obj else "Lab Software Diagnostics",
+            "phone": lab_obj.phone if lab_obj else "",
+            "address": lab_obj.address if lab_obj else "",
+            "phc_reg_number": phc_row.setting_value if phc_row else "",
+        },
+        "active_template": {
+            "id": tpl_obj.id if tpl_obj else None,
+            "name": tpl_obj.name if tpl_obj else "Default A4",
+            "config": tpl_cfg,
+        },
         "tests": tests_out,
     }
 
@@ -555,8 +603,210 @@ def list_reports(
     return out
 
 
-@router.get("/reports/{report_id}/pdf")
-def download_report_pdf(
+def _render_report_pdf_bytes(db: Session, rpt: Report, body_style: Optional[str] = None, template_id: Optional[int] = None) -> BytesIO:
+    reg = rpt.registration
+    pat = reg.patient
+    lab_obj = db.query(Laboratory).filter(Laboratory.id == reg.lab_id).first()
+    phc_row = db.query(LabSetting).filter(LabSetting.lab_id == reg.lab_id, LabSetting.setting_key == "phc_reg_number").first()
+
+    tpl_obj = None
+    if template_id:
+        tpl_obj = db.query(PrintTemplate).filter(PrintTemplate.id == template_id, PrintTemplate.lab_id == reg.lab_id).first()
+    if not tpl_obj:
+        tpl_obj = (
+            db.query(PrintTemplate).filter(PrintTemplate.lab_id == reg.lab_id, PrintTemplate.location_id == reg.location_id, PrintTemplate.is_default == True).first()
+            or db.query(PrintTemplate).filter(PrintTemplate.lab_id == reg.lab_id, PrintTemplate.is_default == True).first()
+            or db.query(PrintTemplate).filter(PrintTemplate.lab_id == reg.lab_id).first()
+        )
+    tpl_cfg = {}
+    if tpl_obj and tpl_obj.config_json:
+        try:
+            tpl_cfg = json.loads(tpl_obj.config_json)
+        except Exception:
+            tpl_cfg = {}
+
+    lab_name = tpl_cfg.get("labName") or (lab_obj.name if lab_obj else "Lab Software Diagnostics")
+    lab_sub = tpl_cfg.get("subtitle") or (f"{lab_obj.address or ''} · Tel: {lab_obj.phone or ''}".strip(" ·") if lab_obj else "")
+    if phc_row and phc_row.setting_value:
+        lab_sub = f"{lab_sub} · PHC Reg: {phc_row.setting_value}".strip(" ·")
+    footer_doctors = tpl_cfg.get("footer_doctors") or [{"name": tpl_cfg.get("pathologist") or "Dr. Sana Tariq", "designation": "Consultant Pathologist", "qualification": "MBBS, FCPS"}]
+
+    buf = BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    w, h = A4
+
+    def draw_header_and_footer():
+        # Top Header Block
+        c.setFillColor(colors.HexColor("#0F766E"))
+        c.rect(0, h - 8, w, 8, fill=1, stroke=0)
+        c.setFillColor(colors.HexColor("#0F172A"))
+        c.setFont("Helvetica-Bold", 15)
+        c.drawString(40, h - 36, lab_name[:52])
+        c.setFont("Helvetica", 8.5)
+        c.setFillColor(colors.HexColor("#475569"))
+        c.drawString(40, h - 50, lab_sub[:88])
+
+        c.setFillColor(colors.HexColor("#0F172A"))
+        c.setFont("Helvetica-Bold", 10)
+        c.drawRightString(w - 40, h - 36, f"{pat.name} · {pat.age_years or '—'} / {pat.gender}")
+        c.setFont("Helvetica", 8.5)
+        c.setFillColor(colors.HexColor("#475569"))
+        c.drawRightString(w - 40, h - 50, f"Lab No: {reg.lab_number}  |  MR: {pat.mr_number}  |  Rpt: {rpt.report_number}")
+
+        c.setStrokeColor(colors.HexColor("#CBD5E1"))
+        c.line(40, h - 60, w - 40, h - 60)
+
+        # Patient Metadata Box
+        c.setFillColor(colors.HexColor("#F8FAFC"))
+        c.roundRect(40, h - 102, w - 80, 36, 4, fill=1, stroke=1)
+        c.setFillColor(colors.HexColor("#1E293B"))
+        c.setFont("Helvetica", 8.5)
+        c.drawString(48, h - 78, f"Referring Doctor: {reg.doctor.name if reg.doctor else 'Walk-in'}     Priority: {reg.priority}")
+        c.drawString(48, h - 92, f"Registered: {reg.registered_at.strftime('%d %b %Y %I:%M %p')}     Status: {rpt.status} (v{rpt.version_no})")
+
+        # Pinned Bottom Footer (Doctors + Complete Barcode + Verification at exact bottom of every page)
+        c.setStrokeColor(colors.HexColor("#CBD5E1"))
+        c.line(40, 118, w - 40, 118)
+        doc_cols = footer_doctors[:5]
+        if doc_cols:
+            col_w = (w - 80) / max(1, len(doc_cols))
+            for idx, doc in enumerate(doc_cols):
+                dx = 40 + idx * col_w
+                c.setFillColor(colors.HexColor("#0F172A"))
+                c.setFont("Helvetica-Bold", 8.5)
+                c.drawString(dx, 104, str(doc.get("name", ""))[:26])
+                c.setFont("Helvetica", 7.5)
+                c.setFillColor(colors.HexColor("#475569"))
+                c.drawString(dx, 94, str(doc.get("designation", ""))[:28])
+                if doc.get("qualification"):
+                    c.drawString(dx, 85, str(doc.get("qualification", ""))[:28])
+
+        # Bottom Code-128 Barcode pinned at bottom-left + Verification/Entry info at bottom-right
+        bc = code128.Code128(reg.lab_number, barHeight=22, barWidth=1.0)
+        bc.drawOn(c, 36, 46)
+        c.setFont("Helvetica", 7.5)
+        c.setFillColor(colors.HexColor("#334155"))
+        c.drawString(40, 36, f"{reg.lab_number}  |  {rpt.report_number}")
+        c.drawRightString(
+            w - 40,
+            56,
+            f"Approved: {rpt.approved_at.strftime('%d %b %Y %I:%M %p') if rpt.approved_at else 'Pending Verification'}   |   Printed: {datetime.utcnow().strftime('%d %b %Y %I:%M %p')}",
+        )
+        c.drawRightString(
+            w - 40,
+            44,
+            tpl_cfg.get("footer_note") or "Electronically verified laboratory investigation report · Correlate with clinical findings.",
+        )
+
+    draw_header_and_footer()
+    y = h - 120
+    entry_times = []
+
+    for rt in reg.tests:
+        if rt.entered_at:
+            entry_times.append(f"{rt.test.code}: {rt.entered_at.strftime('%d %b %I:%M %p')}")
+        if y < 165:
+            c.showPage()
+            draw_header_and_footer()
+            y = h - 120
+
+        style = body_style or getattr(rt.test, "report_body_style", None) or "Standard Table"
+
+        c.setFillColor(colors.HexColor("#EFF6FF"))
+        c.rect(40, y - 4, w - 80, 18, fill=1, stroke=0)
+        c.setFillColor(colors.HexColor("#1E3A8A"))
+        c.setFont("Helvetica-Bold", 10.5)
+        c.drawString(46, y + 1, f"{rt.test.name} ({rt.test.code})")
+        c.setFont("Helvetica", 8)
+        c.drawRightString(w - 46, y + 1, f"Layout: {style}")
+        y -= 22
+
+        if style in ("Range Bars", "Trend Cards", "Trend Slope", "Lipid Risk"):
+            for res in rt.results:
+                if y < 165:
+                    c.showPage()
+                    draw_header_and_footer()
+                    y = h - 120
+                p = res.parameter
+                rr = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).first()
+                n_low = float(rr.normal_low) if rr and rr.normal_low is not None else 0.0
+                n_high = float(rr.normal_high) if rr and rr.normal_high is not None else 100.0
+                val_num = None
+                if res.value_text and res.value_text.replace(".", "", 1).replace("-", "", 1).isdigit():
+                    val_num = float(res.value_text)
+
+                c.setFillColor(colors.HexColor("#0F172A"))
+                c.setFont("Helvetica-Bold", 9.5)
+                c.drawString(44, y, f"{p.name} ({res.normal_range_text or f'{n_low}-{n_high}'})")
+                flag_txt = f" [{res.flag}]" if res.flag else " [Normal]"
+                c.setFillColor(colors.HexColor("#B91C1C" if res.flag in ("H", "CH", "L", "CL") else "#047857"))
+                c.drawRightString(w - 44, y, f"{res.value_text or '—'} {res.unit or ''}{flag_txt}")
+                y -= 12
+
+                # Graphical 3-zone bar matching reference screenshot #2
+                bar_x = 44
+                bar_w = w - 88
+                seg1 = bar_w * 0.45
+                seg2 = bar_w * 0.25
+                seg3 = bar_w * 0.30
+                c.setFillColor(colors.HexColor("#BBF7D0"))
+                c.rect(bar_x, y, seg1, 6, fill=1, stroke=0)
+                c.setFillColor(colors.HexColor("#FDE68A"))
+                c.rect(bar_x + seg1, y, seg2, 6, fill=1, stroke=0)
+                c.setFillColor(colors.HexColor("#FECACA"))
+                c.rect(bar_x + seg1 + seg2, y, seg3, 6, fill=1, stroke=0)
+                if val_num is not None and n_high > n_low:
+                    ratio = max(0.02, min(0.98, (val_num - n_low * 0.5) / ((n_high * 1.4) - n_low * 0.5)))
+                    mx = bar_x + ratio * bar_w
+                    c.setFillColor(colors.HexColor("#0F172A"))
+                    c.rect(mx - 1.5, y - 3, 3, 12, fill=1, stroke=0)
+                y -= 10
+                if res.interpretation:
+                    c.setFillColor(colors.HexColor("#475569"))
+                    c.setFont("Helvetica", 8)
+                    c.drawString(44, y, res.interpretation[:95])
+                    y -= 12
+                y -= 6
+        else:
+            c.setFillColor(colors.HexColor("#475569"))
+            c.setFont("Helvetica-Bold", 8.5)
+            c.drawString(44, y, "INVESTIGATION")
+            c.drawString(230, y, "RESULT")
+            c.drawString(305, y, "UNIT")
+            c.drawString(375, y, "REFERENCE INTERVAL")
+            c.drawString(505, y, "FLAG")
+            y -= 13
+            c.setFont("Helvetica", 9)
+            for res in rt.results:
+                if y < 145:
+                    c.showPage()
+                    draw_header_and_footer()
+                    y = h - 120
+                c.setFillColor(colors.HexColor("#0F172A"))
+                c.drawString(44, y, res.parameter.name[:34])
+                c.setFont("Helvetica-Bold" if res.flag else "Helvetica", 9)
+                c.drawString(230, y, str(res.value_text or "—")[:14])
+                c.setFont("Helvetica", 9)
+                c.drawString(305, y, str(res.unit or "")[:12])
+                c.drawString(375, y, str(res.normal_range_text or "—")[:24])
+                c.setFillColor(colors.HexColor("#DC2626" if res.flag else "#059669"))
+                c.drawString(505, y, str(res.flag or "Normal"))
+                y -= 14
+            y -= 8
+
+    # Stamp result entry times just above the bottom footer
+    c.setFont("Helvetica", 7.5)
+    c.setFillColor(colors.HexColor("#64748B"))
+    c.drawString(40, 124, f"Result Entry Time: {', '.join(entry_times) if entry_times else 'Pending'}")
+
+    c.showPage()
+    c.save()
+    buf.seek(0)
+    return buf
+
+
+@router.get("/reports/{report_id}/preview")
+def preview_report_detail(
     report_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -564,64 +814,22 @@ def download_report_pdf(
     rpt = db.query(Report).filter(Report.id == report_id, Report.lab_id == user.lab_id).first()
     if not rpt:
         raise HTTPException(status_code=404, detail="Report not found")
-    reg = rpt.registration
-    pat = reg.patient
+    return get_registration_results(rpt.registration_id, user, db)
 
-    buf = BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
-    w, h = A4
 
-    c.setFont("Helvetica-Bold", 16)
-    c.drawString(40, h - 50, "LABORATORY DIAGNOSTIC REPORT")
-    # Code-128 Barcode (Barcode ONLY, no QR)
-    bc = code128.Code128(reg.lab_number, barHeight=26, barWidth=1.1)
-    bc.drawOn(c, w - 200, h - 68)
-    c.setFont("Helvetica", 8)
-    c.drawCentredString(w - 125, h - 78, f"{reg.lab_number} | {rpt.report_number}")
-    c.setFont("Helvetica", 10)
-    c.drawString(40, h - 70, f"Report No: {rpt.report_number} (v{rpt.version_no})   |   Status: {rpt.status}")
-    c.drawString(40, h - 85, f"Patient: {pat.name}   |   MR No: {pat.mr_number}   |   Lab No: {reg.lab_number}")
-    c.drawString(40, h - 100, f"Age/Gender: {pat.age_years or ''} / {pat.gender}   |   Doctor: {reg.doctor.name if reg.doctor else 'Walk-in'}")
-    c.line(40, h - 110, w - 40, h - 110)
-
-    y = h - 135
-    entry_times = []
-    for rt in reg.tests:
-        if rt.entered_at:
-            entry_times.append(f"{rt.test.code}: {rt.entered_at.strftime('%d %b %Y %I:%M %p')}")
-        c.setFont("Helvetica-Bold", 11)
-        c.drawString(40, y, f"{rt.test.name} ({rt.test.code})")
-        y -= 18
-        c.setFont("Helvetica-Bold", 9)
-        c.drawString(45, y, "Parameter")
-        c.drawString(220, y, "Result")
-        c.drawString(300, y, "Unit")
-        c.drawString(370, y, "Normal Range")
-        c.drawString(490, y, "Flag")
-        y -= 14
-        c.setFont("Helvetica", 9)
-        for res in rt.results:
-            c.drawString(45, y, res.parameter.name[:32])
-            c.drawString(220, y, str(res.value_text or "—"))
-            c.drawString(300, y, str(res.unit or ""))
-            c.drawString(370, y, str(res.normal_range_text or "—"))
-            c.drawString(490, y, str(res.flag or ""))
-            y -= 14
-        y -= 10
-        if y < 120:
-            c.showPage()
-            y = h - 60
-
-    # Scope §8.9: Result-entry time printed at the end of the report
-    c.line(40, 85, w - 40, 85)
-    c.setFont("Helvetica", 8)
-    c.drawString(40, 70, f"Result Entry Time: {', '.join(entry_times) if entry_times else 'Pending'}")
-    c.drawString(40, 56, f"Approved: {rpt.approved_at.strftime('%d %b %Y %I:%M %p') if rpt.approved_at else 'Pending'}   |   Printed: {datetime.utcnow().strftime('%d %b %Y %I:%M %p')}")
-    c.showPage()
-    c.save()
-    buf.seek(0)
-
-    write_audit(db, user, "DOWNLOAD_REPORT_PDF", "report", rpt.id, patient_id=pat.id)
+@router.get("/reports/{report_id}/pdf")
+def download_report_pdf(
+    report_id: int,
+    body_style: Optional[str] = Query(None),
+    template_id: Optional[int] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rpt = db.query(Report).filter(Report.id == report_id, Report.lab_id == user.lab_id).first()
+    if not rpt:
+        raise HTTPException(status_code=404, detail="Report not found")
+    buf = _render_report_pdf_bytes(db, rpt, body_style=body_style, template_id=template_id)
+    write_audit(db, user, "DOWNLOAD_REPORT_PDF", "report", rpt.id, patient_id=rpt.registration.patient_id)
     db.commit()
     fname = f"{rpt.report_number}.pdf"
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename={fname}"})
@@ -699,7 +907,7 @@ def public_report_status(q: str = Query(..., min_length=2), db: Session = Depend
 
 
 @router.get("/public/reports/{report_id}/pdf")
-def public_download_report_pdf(report_id: int, code: str = Query(...), db: Session = Depends(get_db)):
+def public_download_report_pdf(report_id: int, code: str = Query(...), body_style: Optional[str] = Query(None), db: Session = Depends(get_db)):
     from app.db.models import Invoice
     rpt = db.query(Report).filter(Report.id == report_id).first()
     if not rpt:
@@ -713,48 +921,5 @@ def public_download_report_pdf(report_id: int, code: str = Query(...), db: Sessi
     if rpt.status not in ("Approved", "Released"):
         raise HTTPException(status_code=400, detail="Report is not finalized yet")
 
-    pat = reg.patient
-    buf = BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
-    w, h = A4
-    c.setFont("Helvetica-Bold", 16)
-    c.drawString(40, h - 50, "LABORATORY DIAGNOSTIC REPORT")
-    bc = code128.Code128(reg.lab_number, barHeight=26, barWidth=1.1)
-    bc.drawOn(c, w - 200, h - 68)
-    c.setFont("Helvetica", 8)
-    c.drawCentredString(w - 125, h - 78, f"{reg.lab_number} | {rpt.report_number}")
-    c.setFont("Helvetica", 10)
-    c.drawString(40, h - 70, f"Report No: {rpt.report_number} (v{rpt.version_no})   |   Status: {rpt.status}")
-    c.drawString(40, h - 85, f"Patient: {pat.name}   |   MR No: {pat.mr_number}   |   Lab No: {reg.lab_number}")
-    c.drawString(40, h - 100, f"Age/Gender: {pat.age_years or ''} / {pat.gender}   |   Doctor: {reg.doctor.name if reg.doctor else 'Walk-in'}")
-    c.line(40, h - 110, w - 40, h - 110)
-
-    y = h - 135
-    for rt in reg.tests:
-        c.setFont("Helvetica-Bold", 11)
-        c.drawString(40, y, f"{rt.test.name} ({rt.test.code})")
-        y -= 18
-        c.setFont("Helvetica-Bold", 9)
-        c.drawString(45, y, "Parameter")
-        c.drawString(220, y, "Result")
-        c.drawString(300, y, "Unit")
-        c.drawString(370, y, "Normal Range")
-        c.drawString(490, y, "Flag")
-        y -= 14
-        c.setFont("Helvetica", 9)
-        for res in rt.results:
-            c.drawString(45, y, res.parameter.name[:32])
-            c.drawString(220, y, str(res.value_text or "—"))
-            c.drawString(300, y, str(res.unit or ""))
-            c.drawString(370, y, str(res.normal_range_text or "—"))
-            c.drawString(490, y, str(res.flag or ""))
-            y -= 14
-        y -= 10
-        if y < 120:
-            c.showPage()
-            y = h - 60
-
-    c.showPage()
-    c.save()
-    buf.seek(0)
+    buf = _render_report_pdf_bytes(db, rpt, body_style=body_style)
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename={rpt.report_number}.pdf"})

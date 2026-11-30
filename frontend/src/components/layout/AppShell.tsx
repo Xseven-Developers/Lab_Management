@@ -240,6 +240,25 @@ export const AppShell: React.FC<Props> = ({ children }) => {
         </div>
       </header>
 
+      {/* Payment Due Notification Banner */}
+      {user.billing_alert?.is_due && (
+        <div
+          style={{
+            background: user.billing_alert.days_remaining <= 0 ? '#991b1b' : '#b45309',
+            color: '#fff',
+            padding: '7px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: 13,
+            fontWeight: 600,
+          }}
+        >
+          <span>⚠ {user.billing_alert.message}</span>
+          <span style={{ fontSize: 11.5, opacity: 0.9 }}>Due Date: {user.billing_alert.expiry_date}</span>
+        </div>
+      )}
+
       {/* Impersonation Banner */}
       {isImpersonating && (
         <div

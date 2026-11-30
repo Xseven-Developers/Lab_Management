@@ -82,6 +82,7 @@ class User(Base):
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=False)
     location_id = Column(Integer, ForeignKey("locations.id"), nullable=True)  # NULL = all centers (Super/Tech Admin)
     is_active = Column(Boolean, default=True, nullable=False)
+    custom_permissions_json = Column(Text, nullable=True)  # {"allow": {...}, "deny": {...}}
     last_login_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     role = relationship("Role")
@@ -194,6 +195,7 @@ class Test(Base):
     tat_hours = Column(Integer, nullable=False, default=6)
     base_rate = Column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
     report_template = Column(String(80), nullable=False, default="Standard laboratory A4")
+    report_body_style = Column(String(40), nullable=False, default="Standard Table")
     allow_adhoc_parameter = Column(Boolean, default=True, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -939,3 +941,30 @@ class ClientLabPayment(Base):
     notes = Column(Text, nullable=True)
     paid_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+
+class CCNumberingSetting(Base):
+    __tablename__ = "cc_numbering_settings"
+    id = Column(Integer, primary_key=True)
+    lab_id = Column(Integer, ForeignKey("laboratories.id", ondelete="CASCADE"), nullable=False)
+    location_id = Column(Integer, ForeignKey("locations.id", ondelete="CASCADE"), nullable=False)
+    kind = Column(String(20), nullable=False)  # MR | LAB | INV | RPT
+    prefix = Column(String(20), nullable=False)
+    frequency = Column(String(20), nullable=False, default="Daily")
+    next_value = Column(Integer, nullable=False, default=1001)
+    is_locked_by_master = Column(Boolean, default=False, nullable=False)
+    __table_args__ = (UniqueConstraint("lab_id", "location_id", "kind", name="uq_cc_numbering_kind"),)
+
+
+class PHCComplianceItem(Base):
+    __tablename__ = "phc_compliance_items"
+    id = Column(Integer, primary_key=True)
+    lab_id = Column(Integer, ForeignKey("laboratories.id", ondelete="CASCADE"), nullable=False, index=True)
+    standard_code = Column(String(40), nullable=False)
+    category = Column(String(80), nullable=False)
+    title = Column(String(200), nullable=False)
+    status = Column(String(30), nullable=False, default="Compliant")  # Compliant | In Progress | Pending
+    due_date = Column(Date, nullable=True)
+    evidence_note = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    __table_args__ = (UniqueConstraint("lab_id", "standard_code", name="uq_phc_item"),)
