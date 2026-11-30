@@ -558,9 +558,9 @@ export const StockModule: React.FC = () => {
                 <button type="button" className="small" onClick={() => setViewPO(null)}>×</button>
               </div>
               <div id="po-print-sheet" style={{ background: '#fff', color: '#111827', padding: 18, borderRadius: 8, border: '1px solid #cbd5e1' }}>
-                <div className="between" style={{ borderBottom: '2px solid #1d4ed8', paddingBottom: 10, marginBottom: 12 }}>
+                <div className="between" style={{ borderBottom: '2px solid var(--accent)', paddingBottom: 10, marginBottom: 12 }}>
                   <div>
-                    <strong style={{ fontSize: 17, color: '#1d4ed8' }}>PURCHASE ORDER</strong>
+                    <strong style={{ fontSize: 17, color: 'var(--accent)' }}>PURCHASE ORDER</strong>
                     <div style={{ fontSize: 12, color: '#475569' }}>Lab Software Diagnostics</div>
                   </div>
                   <div style={{ textAlign: 'right', fontSize: 12 }}>

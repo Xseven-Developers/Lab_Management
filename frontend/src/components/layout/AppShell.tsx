@@ -263,7 +263,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
       {isImpersonating && (
         <div
           style={{
-            background: '#1E3A8A',
+            background: 'var(--accent-h)',
             color: '#fff',
             padding: '6px 16px',
             display: 'flex',
@@ -277,7 +277,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
           <button
             type="button"
             className="small"
-            style={{ background: '#fff', color: '#1E3A8A', fontWeight: 700 }}
+            style={{ background: '#fff', color: 'var(--accent-h)', fontWeight: 700 }}
             onClick={() => exitImpersonation()}
           >
             Exit Impersonation
