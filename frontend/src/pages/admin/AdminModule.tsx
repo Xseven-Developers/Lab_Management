@@ -47,6 +47,22 @@ export const AdminModule: React.FC = () => {
   const [appliedAuditRole, setAppliedAuditRole] = useState('');
   const [appliedAuditUser, setAppliedAuditUser] = useState('');
 
+  // Platform Owner (Multi-Lab Control Center) state
+  const [newLabModal, setNewLabModal] = useState<{
+    name: string; code: string; subscription_plan: string; subscription_expiry: string;
+    phone: string; email: string; admin_username: string; admin_full_name: string; admin_password: string;
+    max_collection_centers: string; max_employees: string;
+  } | null>(null);
+  const [manageLab, setManageLab] = useState<any>(null);
+  const [manageTab, setManageTab] = useState<'plan' | 'rules' | 'users' | 'roles' | 'audit'>('plan');
+  const [labControls, setLabControls] = useState<{ rules: any[]; settings: any[] }>({ rules: [], settings: [] });
+  const [labUsersData, setLabUsersData] = useState<{ users: any[]; locations: any[] }>({ users: [], locations: [] });
+  const [labRolesData, setLabRolesData] = useState<{ roles: any[]; catalog: any[] }>({ roles: [], catalog: [] });
+  const [labSelectedRole, setLabSelectedRole] = useState<any>(null);
+  const [labAuditLogs, setLabAuditLogs] = useState<any[]>([]);
+  const [platformNewUser, setPlatformNewUser] = useState<{ username: string; full_name: string; password: string; role_id: string; location_id: string } | null>(null);
+  const [platformResetPass, setPlatformResetPass] = useState<{ id: number; username: string; password: string } | null>(null);
+
   const loadCentersAndUsers = () => {
     apiFetch<any[]>('/admin/locations').then(setLocations);
     apiFetch<any[]>('/admin/users').then(setUsers);
@@ -559,25 +575,603 @@ export const AdminModule: React.FC = () => {
   }
 
   if (activeSub === 'tadmin') {
+    const reloadLabs = () => apiFetch<any[]>('/admin/platform/laboratories').then(setLabs);
+    const openManageLab = async (lab: any) => {
+      setManageLab({ ...lab });
+      setManageTab('plan');
+      const [ctrls, udata, rdata, alogs] = await Promise.all([
+        apiFetch<any>(`/admin/platform/laboratories/${lab.id}/controls`),
+        apiFetch<any>(`/admin/platform/laboratories/${lab.id}/users`),
+        apiFetch<any>(`/admin/platform/laboratories/${lab.id}/roles`),
+        apiFetch<any[]>(`/admin/platform/audit-logs?lab_id=${lab.id}`),
+      ]);
+      setLabControls(ctrls);
+      setLabUsersData(udata);
+      setLabRolesData(rdata);
+      setLabSelectedRole(rdata.roles?.[0] || null);
+      setLabAuditLogs(alogs);
+    };
+
+    const totalSamples = labs.reduce((s, l) => s + (l.samples_total || 0), 0);
+    const activeLabs = labs.filter((l) => l.status === 'active').length;
+    const totalLogins = labs.reduce((s, l) => s + (l.users_active || 0), 0);
+
     return (
       <div>
-        <h1>Technical Admin (Platform Owner)</h1>
-        <div className="sub">Multi-tenant laboratories & locked platform settings</div>
+        <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h1 style={{ margin: 0 }}>Platform Owner — Multi-Lab Control Center</h1>
+            <div className="sub" style={{ marginBottom: 0 }}>
+              Create client labs after payment, monitor registered samples, lock workflow rules &amp; quotas, and control all logins &amp; roles
+            </div>
+          </div>
+          <button
+            type="button"
+            className="primary"
+            onClick={() =>
+              setNewLabModal({
+                name: '',
+                code: '',
+                subscription_plan: 'enterprise',
+                subscription_expiry: '',
+                phone: '',
+                email: '',
+                admin_username: '',
+                admin_full_name: '',
+                admin_password: '',
+                max_collection_centers: '10',
+                max_employees: '25',
+              })
+            }
+          >
+            + New Client Lab
+          </button>
+        </div>
+
+        <div className="kpis">
+          <div className="kpi-card shade-1"><div><div className="kpi-lbl">Total Client Labs</div><div className="kpi-num">{labs.length}</div></div></div>
+          <div className="kpi-card shade-2"><div><div className="kpi-lbl">Active Labs</div><div className="kpi-num">{activeLabs}</div></div></div>
+          <div className="kpi-card shade-3"><div><div className="kpi-lbl">Samples Registered (All Labs)</div><div className="kpi-num">{totalSamples}</div></div></div>
+          <div className="kpi-card shade-4"><div><div className="kpi-lbl">Active Employee Logins</div><div className="kpi-num">{totalLogins}</div></div></div>
+        </div>
+
         <div className="panel">
           <table>
-            <thead><tr><th>Code</th><th>Laboratory Name</th><th>Plan</th><th>Status</th></tr></thead>
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Laboratory Name</th>
+                <th>Plan / Expiry</th>
+                <th className="num-col">Samples (Today / Total)</th>
+                <th className="num-col">CCs</th>
+                <th className="num-col">Logins</th>
+                <th className="num-col">Revenue</th>
+                <th>Status</th>
+                <th>Controls</th>
+              </tr>
+            </thead>
             <tbody>
               {labs.map((l) => (
                 <tr key={l.id}>
-                  <td><strong>{l.code}</strong></td>
-                  <td>{l.name}</td>
-                  <td>{l.subscription_plan}</td>
-                  <td><span className="tag green">{l.status}</span></td>
+                  <td><code><strong>{l.code}</strong></code></td>
+                  <td>
+                    <div style={{ fontWeight: 600 }}>{l.name}</div>
+                    {l.email && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{l.email}</div>}
+                  </td>
+                  <td>
+                    <div><strong>{l.subscription_plan}</strong></div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                      {l.subscription_expiry ? `Exp: ${l.subscription_expiry}` : 'No expiry'}
+                    </div>
+                  </td>
+                  <td className="num-col"><strong>{l.samples_today ?? 0}</strong> / {l.samples_total ?? 0}</td>
+                  <td className="num-col">{l.ccs_active ?? 0} / {l.ccs_total ?? 0}</td>
+                  <td className="num-col">{l.users_active ?? 0} / {l.users_total ?? 0}</td>
+                  <td className="num-col">Rs {Number(l.revenue_total || 0).toLocaleString()}</td>
+                  <td>
+                    <span className={`tag ${l.status === 'active' ? 'green' : 'crit'}`}>
+                      {l.status}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button type="button" className="small primary" onClick={() => openManageLab(l)}>
+                        Manage Lab
+                      </button>
+                      <button
+                        type="button"
+                        className={`small ${l.status === 'active' ? 'danger' : 'primary'}`}
+                        onClick={async () => {
+                          const nextStatus = l.status === 'active' ? 'suspended' : 'active';
+                          await apiFetch(`/admin/platform/laboratories/${l.id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ status: nextStatus }),
+                          });
+                          showToast(`${l.name} ${nextStatus}`);
+                          reloadLabs();
+                        }}
+                      >
+                        {l.status === 'active' ? 'Suspend' : 'Activate'}
+                      </button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+
+        {/* Create New Client Lab Modal */}
+        {newLabModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 640 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Create New Client Laboratory &amp; Main Admin Login</h2>
+                <button type="button" className="small" onClick={() => setNewLabModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  try {
+                    const res = await apiFetch<any>('/admin/platform/laboratories', {
+                      method: 'POST',
+                      body: JSON.stringify(newLabModal),
+                    });
+                    showToast(`Created lab '${res.code}' with admin '${res.admin_username}'`);
+                    setNewLabModal(null);
+                    reloadLabs();
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to create lab');
+                  }
+                }}
+              >
+                <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <label>
+                    Laboratory Name *
+                    <input value={newLabModal.name} onChange={(e) => setNewLabModal({ ...newLabModal, name: e.target.value })} placeholder="e.g. City Diagnostics Lab" required />
+                  </label>
+                  <label>
+                    Lab Code *
+                    <input value={newLabModal.code} onChange={(e) => setNewLabModal({ ...newLabModal, code: e.target.value.toUpperCase() })} placeholder="e.g. CITYLAB" required />
+                  </label>
+                  <label>
+                    Subscription Plan
+                    <select value={newLabModal.subscription_plan} onChange={(e) => setNewLabModal({ ...newLabModal, subscription_plan: e.target.value })}>
+                      <option value="starter">Starter</option>
+                      <option value="pro">Pro</option>
+                      <option value="enterprise">Enterprise</option>
+                    </select>
+                  </label>
+                  <label>
+                    Subscription Expiry (optional)
+                    <input type="date" value={newLabModal.subscription_expiry} onChange={(e) => setNewLabModal({ ...newLabModal, subscription_expiry: e.target.value })} />
+                  </label>
+                  <label>
+                    Max Collection Centers
+                    <input type="number" min={1} value={newLabModal.max_collection_centers} onChange={(e) => setNewLabModal({ ...newLabModal, max_collection_centers: e.target.value })} />
+                  </label>
+                  <label>
+                    Max Employee Logins
+                    <input type="number" min={1} value={newLabModal.max_employees} onChange={(e) => setNewLabModal({ ...newLabModal, max_employees: e.target.value })} />
+                  </label>
+                  <label>
+                    Phone
+                    <input value={newLabModal.phone} onChange={(e) => setNewLabModal({ ...newLabModal, phone: e.target.value })} />
+                  </label>
+                  <label>
+                    Email
+                    <input type="email" value={newLabModal.email} onChange={(e) => setNewLabModal({ ...newLabModal, email: e.target.value })} />
+                  </label>
+                  <div style={{ gridColumn: '1 / -1', borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4, fontWeight: 600, fontSize: 13 }}>
+                    Client Main Lab Admin Login (Super Admin for this Lab)
+                  </div>
+                  <label>
+                    Admin Username *
+                    <input value={newLabModal.admin_username} onChange={(e) => setNewLabModal({ ...newLabModal, admin_username: e.target.value })} placeholder="e.g. cityadmin" required />
+                  </label>
+                  <label>
+                    Admin Full Name *
+                    <input value={newLabModal.admin_full_name} onChange={(e) => setNewLabModal({ ...newLabModal, admin_full_name: e.target.value })} placeholder="e.g. Dr. Ali" required />
+                  </label>
+                  <label style={{ gridColumn: '1 / -1' }}>
+                    Admin Password *
+                    <input type="password" value={newLabModal.admin_password} onChange={(e) => setNewLabModal({ ...newLabModal, admin_password: e.target.value })} required />
+                  </label>
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setNewLabModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Provision Lab &amp; Admin Login</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Manage Lab Control Center Modal */}
+        {manageLab && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 1020 }}>
+              <div className="between" style={{ marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid var(--border)' }}>
+                <div>
+                  <h2 style={{ margin: 0 }}>{manageLab.name} ({manageLab.code}) — Platform Controls</h2>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    Samples: {manageLab.samples_total ?? 0} · Patients: {manageLab.patients_total ?? 0} · CCs: {manageLab.ccs_total ?? 0} · Logins: {manageLab.users_total ?? 0}
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  {([
+                    { k: 'plan', lbl: 'Plan & Quotas' },
+                    { k: 'rules', lbl: 'Workflow Rules' },
+                    { k: 'users', lbl: `Logins (${labUsersData.users.length})` },
+                    { k: 'roles', lbl: 'Role Permissions' },
+                    { k: 'audit', lbl: 'Activity Log' },
+                  ] as const).map((t) => (
+                    <button key={t.k} type="button" className={manageTab === t.k ? 'small primary' : 'small'} onClick={() => setManageTab(t.k)}>
+                      {t.lbl}
+                    </button>
+                  ))}
+                  <button type="button" className="small" onClick={() => setManageLab(null)}>Close</button>
+                </div>
+              </div>
+
+              {manageTab === 'plan' && (
+                <div>
+                  <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 14 }}>
+                    <label>
+                      Lab Name
+                      <input value={manageLab.name} onChange={(e) => setManageLab({ ...manageLab, name: e.target.value })} />
+                    </label>
+                    <label>
+                      Status
+                      <select value={manageLab.status} onChange={(e) => setManageLab({ ...manageLab, status: e.target.value })}>
+                        <option value="active">Active</option>
+                        <option value="suspended">Suspended</option>
+                      </select>
+                    </label>
+                    <label>
+                      Subscription Plan
+                      <select value={manageLab.subscription_plan} onChange={(e) => setManageLab({ ...manageLab, subscription_plan: e.target.value })}>
+                        <option value="starter">Starter</option>
+                        <option value="pro">Pro</option>
+                        <option value="enterprise">Enterprise</option>
+                      </select>
+                    </label>
+                    <label>
+                      Subscription Expiry
+                      <input type="date" value={manageLab.subscription_expiry || ''} onChange={(e) => setManageLab({ ...manageLab, subscription_expiry: e.target.value })} />
+                    </label>
+                    <label>
+                      Phone
+                      <input value={manageLab.phone || ''} onChange={(e) => setManageLab({ ...manageLab, phone: e.target.value })} />
+                    </label>
+                    <label>
+                      Email
+                      <input value={manageLab.email || ''} onChange={(e) => setManageLab({ ...manageLab, email: e.target.value })} />
+                    </label>
+                  </div>
+                  <h3 style={{ marginBottom: 8 }}>Locked Platform Quotas &amp; Settings</h3>
+                  <table>
+                    <thead><tr><th>Setting Key</th><th>Value</th><th>Locked from Lab Admin</th></tr></thead>
+                    <tbody>
+                      {labControls.settings.map((st, idx) => (
+                        <tr key={st.setting_key}>
+                          <td><code>{st.setting_key}</code></td>
+                          <td>
+                            <input
+                              value={st.setting_value || ''}
+                              onChange={(e) => {
+                                const next = [...labControls.settings];
+                                next[idx] = { ...st, setting_value: e.target.value };
+                                setLabControls({ ...labControls, settings: next });
+                              }}
+                              style={{ width: 160 }}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={st.is_locked}
+                              onChange={(e) => {
+                                const next = [...labControls.settings];
+                                next[idx] = { ...st, is_locked: e.target.checked };
+                                setLabControls({ ...labControls, settings: next });
+                              }}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={async () => {
+                        await apiFetch(`/admin/platform/laboratories/${manageLab.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({
+                            name: manageLab.name,
+                            status: manageLab.status,
+                            subscription_plan: manageLab.subscription_plan,
+                            subscription_expiry: manageLab.subscription_expiry || '',
+                            phone: manageLab.phone,
+                            email: manageLab.email,
+                          }),
+                        });
+                        await apiFetch(`/admin/platform/laboratories/${manageLab.id}/controls`, {
+                          method: 'PUT',
+                          body: JSON.stringify({ settings: labControls.settings }),
+                        });
+                        showToast('Updated lab plan & locked settings');
+                        reloadLabs();
+                      }}
+                    >
+                      Save Plan &amp; Quotas
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {manageTab === 'rules' && (
+                <div>
+                  {labControls.rules.map((r, idx) => (
+                    <div key={r.id} className="between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+                      <div>
+                        <strong>{r.label}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}><code>{r.rule_key}</code></div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={r.enabled}
+                        onChange={(e) => {
+                          const next = [...labControls.rules];
+                          next[idx] = { ...r, enabled: e.target.checked };
+                          setLabControls({ ...labControls, rules: next });
+                        }}
+                      />
+                    </div>
+                  ))}
+                  <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={async () => {
+                        await apiFetch(`/admin/platform/laboratories/${manageLab.id}/controls`, {
+                          method: 'PUT',
+                          body: JSON.stringify({ rules: labControls.rules }),
+                        });
+                        showToast('Saved workflow rules for lab');
+                      }}
+                    >
+                      Save Workflow Rules
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {manageTab === 'users' && (
+                <div>
+                  <div className="between" style={{ marginBottom: 10 }}>
+                    <strong>All Employee &amp; Admin Logins ({labUsersData.users.length})</strong>
+                    <button
+                      type="button"
+                      className="small primary"
+                      onClick={() =>
+                        setPlatformNewUser({
+                          username: '',
+                          full_name: '',
+                          password: '',
+                          role_id: String(labRolesData.roles?.[0]?.id || ''),
+                          location_id: '',
+                        })
+                      }
+                    >
+                      + Add Lab Login
+                    </button>
+                  </div>
+                  <table>
+                    <thead><tr><th>Username</th><th>Full Name</th><th>Role</th><th>CC Scope</th><th>Status</th><th>Last Login</th><th>Actions</th></tr></thead>
+                    <tbody>
+                      {labUsersData.users.map((u) => (
+                        <tr key={u.id}>
+                          <td><code>{u.username}</code></td>
+                          <td><strong>{u.full_name}</strong></td>
+                          <td>{u.role_name}</td>
+                          <td>{u.location_name}</td>
+                          <td><span className={`tag ${u.is_active ? 'green' : 'crit'}`}>{u.is_active ? 'Active' : 'Locked'}</span></td>
+                          <td>{formatDateTime(u.last_login_at)}</td>
+                          <td>
+                            <div className="row" style={{ gap: 6 }}>
+                              <button type="button" className="small" onClick={() => setPlatformResetPass({ id: u.id, username: u.username, password: '' })}>
+                                Reset Pass
+                              </button>
+                              <button
+                                type="button"
+                                className={`small ${u.is_active ? 'danger' : 'primary'}`}
+                                onClick={async () => {
+                                  await apiFetch(`/admin/platform/users/${u.id}/toggle-active`, { method: 'POST' });
+                                  const udata = await apiFetch<any>(`/admin/platform/laboratories/${manageLab.id}/users`);
+                                  setLabUsersData(udata);
+                                  showToast(`Updated ${u.username}`);
+                                }}
+                              >
+                                {u.is_active ? 'Lock' : 'Unlock'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {manageTab === 'roles' && (
+                <div>
+                  <div className="row" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 6 }}>
+                    {labRolesData.roles.map((r) => (
+                      <button key={r.id} type="button" className={labSelectedRole?.id === r.id ? 'small primary' : 'small'} onClick={() => setLabSelectedRole(r)}>
+                        {r.name}
+                      </button>
+                    ))}
+                  </div>
+                  {labSelectedRole && (
+                    <div>
+                      <div className="between" style={{ marginBottom: 10 }}>
+                        <strong>{labSelectedRole.name} — Menu &amp; Action Privileges</strong>
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={async () => {
+                            await apiFetch(`/admin/platform/laboratories/${manageLab.id}/roles/${labSelectedRole.id}/permissions`, {
+                              method: 'PUT',
+                              body: JSON.stringify({ permissions: labSelectedRole.permissions, actions: labSelectedRole.actions }),
+                            });
+                            showToast(`Updated ${labSelectedRole.name} permissions`);
+                          }}
+                        >
+                          Save Role Permissions
+                        </button>
+                      </div>
+                      <div className="grid3">
+                        {labRolesData.catalog.map((m: any) => (
+                          <div key={m.menu} style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
+                            <strong style={{ fontSize: 12.5 }}>{m.label}</strong>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                              {m.submenus.filter((s: any) => s.key !== 'tadmin').map((s: any) => {
+                                const checked = (labSelectedRole.permissions?.[m.menu] || []).includes(s.key);
+                                return (
+                                  <label key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        const cur = labSelectedRole.permissions?.[m.menu] || [];
+                                        const nextSubs = e.target.checked ? [...cur, s.key] : cur.filter((x: string) => x !== s.key);
+                                        const nextRole = { ...labSelectedRole, permissions: { ...labSelectedRole.permissions, [m.menu]: nextSubs } };
+                                        setLabSelectedRole(nextRole);
+                                        setLabRolesData({ ...labRolesData, roles: labRolesData.roles.map((r) => (r.id === nextRole.id ? nextRole : r)) });
+                                      }}
+                                    />
+                                    {s.label}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {manageTab === 'audit' && (
+                <table>
+                  <thead><tr><th>Time</th><th>User</th><th>Role</th><th>Action</th><th>Detail</th></tr></thead>
+                  <tbody>
+                    {labAuditLogs.map((a) => (
+                      <tr key={a.id}>
+                        <td>{formatDateTime(a.at)}</td>
+                        <td><strong>{a.username}</strong></td>
+                        <td>{a.role_name}</td>
+                        <td><span className="tag blue">{a.action}</span></td>
+                        <td>{a.entity} #{a.entity_id} {a.new_value ? `→ ${a.new_value}` : ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Platform Create Lab User Modal */}
+        {platformNewUser && manageLab && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 440 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Create Login for {manageLab.code}</h2>
+                <button type="button" className="small" onClick={() => setPlatformNewUser(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  try {
+                    await apiFetch(`/admin/platform/laboratories/${manageLab.id}/users`, {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        username: platformNewUser.username,
+                        full_name: platformNewUser.full_name,
+                        password: platformNewUser.password,
+                        role_id: Number(platformNewUser.role_id),
+                        location_id: platformNewUser.location_id ? Number(platformNewUser.location_id) : null,
+                      }),
+                    });
+                    const udata = await apiFetch<any>(`/admin/platform/laboratories/${manageLab.id}/users`);
+                    setLabUsersData(udata);
+                    setPlatformNewUser(null);
+                    showToast('Lab login created');
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to create login');
+                  }
+                }}
+              >
+                <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 10 }}>
+                  <label>Username *<input value={platformNewUser.username} onChange={(e) => setPlatformNewUser({ ...platformNewUser, username: e.target.value })} required /></label>
+                  <label>Full Name *<input value={platformNewUser.full_name} onChange={(e) => setPlatformNewUser({ ...platformNewUser, full_name: e.target.value })} required /></label>
+                  <label>Password *<input type="password" value={platformNewUser.password} onChange={(e) => setPlatformNewUser({ ...platformNewUser, password: e.target.value })} required /></label>
+                  <label>
+                    Role
+                    <select value={platformNewUser.role_id} onChange={(e) => setPlatformNewUser({ ...platformNewUser, role_id: e.target.value })}>
+                      {labRolesData.roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    Collection Center Scope
+                    <select value={platformNewUser.location_id} onChange={(e) => setPlatformNewUser({ ...platformNewUser, location_id: e.target.value })}>
+                      <option value="">All Collection Centers</option>
+                      {labUsersData.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setPlatformNewUser(null)}>Cancel</button>
+                  <button type="submit" className="primary">Create Login</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Platform Reset Password Modal */}
+        {platformResetPass && manageLab && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 420 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Reset Password — {platformResetPass.username}</h2>
+                <button type="button" className="small" onClick={() => setPlatformResetPass(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await apiFetch(`/admin/platform/users/${platformResetPass.id}/reset-password`, {
+                    method: 'POST',
+                    body: JSON.stringify({ new_password: platformResetPass.password }),
+                  });
+                  showToast(`Password reset for ${platformResetPass.username}`);
+                  setPlatformResetPass(null);
+                }}
+              >
+                <label>New Password *<input type="password" value={platformResetPass.password} onChange={(e) => setPlatformResetPass({ ...platformResetPass, password: e.target.value })} required /></label>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setPlatformResetPass(null)}>Cancel</button>
+                  <button type="submit" className="primary">Reset Password</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

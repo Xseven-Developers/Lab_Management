@@ -349,5 +349,59 @@ def test_msds_catalog_and_all_accounting_reports(client: TestClient):
     assert len(det["interpretations"]) == 1
 
 
+def test_multi_lab_platform_controls(client: TestClient):
+    import uuid
+    tadmin_token = _login(client, "techadmin", "tech123")
+    th = {"Authorization": f"Bearer {tadmin_token}"}
+    suffix = uuid.uuid4().hex[:5].upper()
+    lab_code = f"CLAB{suffix}"
+    admin_uname = f"adm_{suffix.lower()}"
+
+    # 1. Non-tadmin cannot access platform lab creation
+    super_token = _login(client, "admin", "admin123")
+    forb = client.post(
+        "/api/v1/admin/platform/laboratories",
+        headers={"Authorization": f"Bearer {super_token}"},
+        json={"name": "Nope", "code": "NOPE", "admin_username": "x", "admin_full_name": "X", "admin_password": "x"},
+    )
+    assert forb.status_code == 403
+
+    # 2. Platform Admin creates a new client lab + admin login with quota max_collection_centers=1
+    cr = client.post(
+        "/api/v1/admin/platform/laboratories",
+        headers=th,
+        json={
+            "name": f"Client Lab {suffix}",
+            "code": lab_code,
+            "subscription_plan": "pro",
+            "admin_username": admin_uname,
+            "admin_full_name": "Client Super Admin",
+            "admin_password": "Client@123",
+            "max_collection_centers": "1",
+            "max_employees": "5",
+        },
+    )
+    assert cr.status_code == 200
+    new_lab_id = cr.json()["id"]
+
+    # 3. Client Lab Admin logs in and hits max_collection_centers=1 quota (MAIN already exists)
+    client_token = _login(client, admin_uname, "Client@123")
+    ch = {"Authorization": f"Bearer {client_token}"}
+    quota_err = client.post("/api/v1/admin/locations", headers=ch, json={"name": "Extra CC", "code": "EX1"})
+    assert quota_err.status_code == 403
+
+    # 4. Platform Admin inspects telemetry, controls, users, roles & suspends lab
+    labs = client.get("/api/v1/admin/platform/laboratories", headers=th).json()
+    found = next(l for l in labs if l["id"] == new_lab_id)
+    assert "samples_total" in found and found["users_total"] == 1
+
+    susp = client.patch(f"/api/v1/admin/platform/laboratories/{new_lab_id}", headers=th, json={"status": "suspended"})
+    assert susp.status_code == 200
+
+    blocked_login = client.post("/api/v1/auth/login", json={"username": admin_uname, "password": "Client@123"})
+    assert blocked_login.status_code == 403
+
+
+
 
 
