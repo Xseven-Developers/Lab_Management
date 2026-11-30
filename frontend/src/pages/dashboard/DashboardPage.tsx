@@ -329,7 +329,7 @@ export const DashboardPage: React.FC = () => {
                 >
                   <div style={{ fontWeight: 600, marginBottom: 2 }}>{centerBars[activeBarIdx].center}</div>
                   <div style={{ color: '#0d9488' }}>Received: {formatMoney(centerBars[activeBarIdx].received)}</div>
-                  <div style={{ color: '#1d4ed8' }}>Remaining: {formatMoney(centerBars[activeBarIdx].remaining)}</div>
+                  <div style={{ color: 'var(--accent)' }}>Remaining: {formatMoney(centerBars[activeBarIdx].remaining)}</div>
                 </div>
               )}
               <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', height: 175, gap: 10 }}>

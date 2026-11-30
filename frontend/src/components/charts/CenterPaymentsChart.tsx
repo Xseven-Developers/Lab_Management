@@ -58,7 +58,7 @@ export const CenterPaymentsChart: React.FC<Props> = ({ data, onDrillDown }) => {
           Received ({formatMoney(data.reduce((s, d) => s + d.received, 0))})
         </span>
         <span className="row" style={{ gap: 6 }}>
-          <span style={{ width: 12, height: 12, borderRadius: 3, background: '#1d4ed8', display: 'inline-block' }} />
+          <span style={{ width: 12, height: 12, borderRadius: 3, background: 'var(--accent)', display: 'inline-block' }} />
           Approved ({formatMoney(data.reduce((s, d) => s + d.approved, 0))})
         </span>
         <span className="row" style={{ gap: 6 }}>
@@ -99,7 +99,7 @@ export const CenterPaymentsChart: React.FC<Props> = ({ data, onDrillDown }) => {
                 }}
               >
                 <div style={{ width: `${rPct}%`, background: '#15803d' }} />
-                <div style={{ width: `${aPct}%`, background: '#1d4ed8' }} />
+                <div style={{ width: `${aPct}%`, background: 'var(--accent)' }} />
                 <div style={{ width: `${remPct}%`, background: '#d97706' }} />
               </div>
             </div>
