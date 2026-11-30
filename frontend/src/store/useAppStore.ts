@@ -137,7 +137,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadMe: async () => {
     const me = await apiFetch<MeResponse>('/auth/me');
-    set({ user: me, previewRole: null });
+    if (me.role_code === 'tadmin') {
+      set({ user: me, previewRole: null, activeMenu: 'admin', activeSub: 'tadmin', navHistory: [] });
+    } else {
+      set({ user: me, previewRole: null });
+    }
   },
 
   logout: () => {

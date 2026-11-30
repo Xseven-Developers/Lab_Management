@@ -34,6 +34,7 @@ def test_technical_admin_sees_tadmin(client: TestClient):
     me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).json()
     assert me["role_code"] == "tadmin"
     assert "tadmin" in me["permissions"]["admin"]
+    assert list(me["permissions"].keys()) == ["admin"]
 
 
 def test_center_isolation_gulberg(client: TestClient):
@@ -390,10 +391,21 @@ def test_multi_lab_platform_controls(client: TestClient):
     quota_err = client.post("/api/v1/admin/locations", headers=ch, json={"name": "Extra CC", "code": "EX1"})
     assert quota_err.status_code == 403
 
-    # 4. Platform Admin inspects telemetry, controls, users, roles & suspends lab
+    # 4. Platform Admin inspects telemetry, controls, users, roles & updates user settings
     labs = client.get("/api/v1/admin/platform/laboratories", headers=th).json()
     found = next(l for l in labs if l["id"] == new_lab_id)
     assert "samples_total" in found and found["users_total"] == 1
+
+    udata = client.get(f"/api/v1/admin/platform/laboratories/{new_lab_id}/users", headers=th).json()
+    target_uid = udata["users"][0]["id"]
+    up_user = client.patch(
+        f"/api/v1/admin/platform/users/{target_uid}",
+        headers=th,
+        json={"full_name": "Updated Client Admin", "location_id": 0, "is_active": True},
+    )
+    assert up_user.status_code == 200
+    udata2 = client.get(f"/api/v1/admin/platform/laboratories/{new_lab_id}/users", headers=th).json()
+    assert udata2["users"][0]["full_name"] == "Updated Client Admin"
 
     susp = client.patch(f"/api/v1/admin/platform/laboratories/{new_lab_id}", headers=th, json={"status": "suspended"})
     assert susp.status_code == 200

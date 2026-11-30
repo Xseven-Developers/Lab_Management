@@ -855,6 +855,33 @@ def platform_toggle_user(target_user_id: int, user: User = Depends(require_tadmi
     return {"id": u.id, "is_active": u.is_active}
 
 
+class PlatformUserUpdateIn(BaseModel):
+    full_name: Optional[str] = None
+    role_id: Optional[int] = None
+    location_id: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
+@router.patch("/platform/users/{target_user_id}")
+def platform_update_user(target_user_id: int, payload: PlatformUserUpdateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    u = db.query(User).filter(User.id == target_user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    if payload.full_name is not None:
+        u.full_name = payload.full_name.strip()
+    if payload.role_id is not None:
+        u.role_id = payload.role_id
+    if payload.location_id is not None:
+        u.location_id = payload.location_id if payload.location_id > 0 else None
+    if payload.is_active is not None:
+        if u.id == user.id and not payload.is_active:
+            raise HTTPException(status_code=400, detail="Cannot deactivate your own active session")
+        u.is_active = payload.is_active
+    write_audit(db, user, "PLATFORM_UPDATE_USER", "user", u.username, new_value=f"role={u.role_id}, loc={u.location_id}, active={u.is_active}")
+    db.commit()
+    return {"updated": True, "id": u.id}
+
+
 @router.post("/platform/users/{target_user_id}/reset-password")
 def platform_reset_password(target_user_id: int, payload: ResetPasswordIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
     u = db.query(User).filter(User.id == target_user_id).first()

@@ -62,6 +62,11 @@ export const AdminModule: React.FC = () => {
   const [labAuditLogs, setLabAuditLogs] = useState<any[]>([]);
   const [platformNewUser, setPlatformNewUser] = useState<{ username: string; full_name: string; password: string; role_id: string; location_id: string } | null>(null);
   const [platformResetPass, setPlatformResetPass] = useState<{ id: number; username: string; password: string } | null>(null);
+  const [labCodeQuery, setLabCodeQuery] = useState('');
+  const [selectedQuickLabId, setSelectedQuickLabId] = useState<string>('');
+  const [selectedPlatformUser, setSelectedPlatformUser] = useState<any>(null);
+  const [platformUserEdit, setPlatformUserEdit] = useState<{ full_name: string; role_id: string; location_id: string; is_active: boolean } | null>(null);
+  const [labAuditUserId, setLabAuditUserId] = useState<string>('');
 
   const loadCentersAndUsers = () => {
     apiFetch<any[]>('/admin/locations').then(setLocations);
@@ -576,9 +581,12 @@ export const AdminModule: React.FC = () => {
 
   if (activeSub === 'tadmin') {
     const reloadLabs = () => apiFetch<any[]>('/admin/platform/laboratories').then(setLabs);
-    const openManageLab = async (lab: any) => {
+    const openManageLab = async (lab: any, initialTab: 'plan' | 'rules' | 'users' | 'roles' | 'audit' = 'plan') => {
       setManageLab({ ...lab });
-      setManageTab('plan');
+      setManageTab(initialTab);
+      setSelectedPlatformUser(null);
+      setPlatformUserEdit(null);
+      setLabAuditUserId('');
       const [ctrls, udata, rdata, alogs] = await Promise.all([
         apiFetch<any>(`/admin/platform/laboratories/${lab.id}/controls`),
         apiFetch<any>(`/admin/platform/laboratories/${lab.id}/users`),
@@ -588,9 +596,29 @@ export const AdminModule: React.FC = () => {
       setLabControls(ctrls);
       setLabUsersData(udata);
       setLabRolesData(rdata);
-      setLabSelectedRole(rdata.roles?.[0] || null);
+      const firstRole = rdata.roles?.[0] || null;
+      setLabSelectedRole(firstRole);
+      if (firstRole) {
+        const firstUser = (udata.users || []).find((u: any) => u.role_id === firstRole.id) || null;
+        setSelectedPlatformUser(firstUser);
+        if (firstUser) {
+          setPlatformUserEdit({
+            full_name: firstUser.full_name,
+            role_id: String(firstUser.role_id),
+            location_id: firstUser.location_id ? String(firstUser.location_id) : '0',
+            is_active: Boolean(firstUser.is_active),
+          });
+        }
+      }
       setLabAuditLogs(alogs);
     };
+
+    const filteredLabs = labs.filter((l) => {
+      const q = labCodeQuery.trim().toLowerCase();
+      if (!q) return true;
+      return (l.code || '').toLowerCase().includes(q) || (l.name || '').toLowerCase().includes(q);
+    });
+    const quickLab = filteredLabs.find((l) => String(l.id) === selectedQuickLabId) || filteredLabs[0] || null;
 
     const totalSamples = labs.reduce((s, l) => s + (l.samples_total || 0), 0);
     const activeLabs = labs.filter((l) => l.status === 'active').length;
@@ -635,6 +663,58 @@ export const AdminModule: React.FC = () => {
           <div className="kpi-card shade-4"><div><div className="kpi-lbl">Active Employee Logins</div><div className="kpi-num">{totalLogins}</div></div></div>
         </div>
 
+        <div className="panel" style={{ marginBottom: 12 }}>
+          <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <label style={{ flex: '1 1 220px', margin: 0 }}>
+              Search Lab by Code or Name
+              <input
+                placeholder="Type lab code (e.g. LAB-001) or name..."
+                value={labCodeQuery}
+                onChange={(e) => setLabCodeQuery(e.target.value)}
+              />
+            </label>
+            <label style={{ flex: '1.4 1 280px', margin: 0 }}>
+              Select Laboratory ({filteredLabs.length})
+              <select
+                value={quickLab ? String(quickLab.id) : ''}
+                onChange={(e) => setSelectedQuickLabId(e.target.value)}
+              >
+                {filteredLabs.length === 0 && <option value="">No matching labs</option>}
+                {filteredLabs.map((l) => (
+                  <option key={l.id} value={String(l.id)}>
+                    {l.code} — {l.name} [{l.status.toUpperCase()}]
+                  </option>
+                ))}
+              </select>
+            </label>
+            {quickLab && (
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <button type="button" className="primary" onClick={() => openManageLab(quickLab, 'roles')}>
+                  Select Role &amp; Employee
+                </button>
+                <button type="button" onClick={() => openManageLab(quickLab, 'plan')}>
+                  Lab Controls
+                </button>
+                <button
+                  type="button"
+                  className={quickLab.status === 'active' ? 'danger' : 'primary'}
+                  onClick={async () => {
+                    const nextStatus = quickLab.status === 'active' ? 'suspended' : 'active';
+                    await apiFetch(`/admin/platform/laboratories/${quickLab.id}`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ status: nextStatus }),
+                    });
+                    showToast(`${quickLab.code} (${quickLab.name}) ${nextStatus}`);
+                    reloadLabs();
+                  }}
+                >
+                  {quickLab.status === 'active' ? 'Deactivate Lab' : 'Activate Lab'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
         <div className="panel">
           <table>
             <thead>
@@ -651,7 +731,7 @@ export const AdminModule: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {labs.map((l) => (
+              {filteredLabs.map((l) => (
                 <tr key={l.id}>
                   <td><code><strong>{l.code}</strong></code></td>
                   <td>
@@ -802,8 +882,8 @@ export const AdminModule: React.FC = () => {
                   {([
                     { k: 'plan', lbl: 'Plan & Quotas' },
                     { k: 'rules', lbl: 'Workflow Rules' },
-                    { k: 'users', lbl: `Logins (${labUsersData.users.length})` },
-                    { k: 'roles', lbl: 'Role Permissions' },
+                    { k: 'roles', lbl: 'Role → Employee' },
+                    { k: 'users', lbl: `All Logins (${labUsersData.users.length})` },
                     { k: 'audit', lbl: 'Activity Log' },
                   ] as const).map((t) => (
                     <button key={t.k} type="button" className={manageTab === t.k ? 'small primary' : 'small'} onClick={() => setManageTab(t.k)}>
@@ -982,6 +1062,24 @@ export const AdminModule: React.FC = () => {
                           <td>{formatDateTime(u.last_login_at)}</td>
                           <td>
                             <div className="row" style={{ gap: 6 }}>
+                              <button
+                                type="button"
+                                className="small primary"
+                                onClick={() => {
+                                  const matchedRole = labRolesData.roles.find((r) => r.id === u.role_id) || labRolesData.roles[0] || null;
+                                  setLabSelectedRole(matchedRole);
+                                  setSelectedPlatformUser(u);
+                                  setPlatformUserEdit({
+                                    full_name: u.full_name,
+                                    role_id: String(u.role_id),
+                                    location_id: u.location_id ? String(u.location_id) : '0',
+                                    is_active: Boolean(u.is_active),
+                                  });
+                                  setManageTab('roles');
+                                }}
+                              >
+                                Settings
+                              </button>
                               <button type="button" className="small" onClick={() => setPlatformResetPass({ id: u.id, username: u.username, password: '' })}>
                                 Reset Pass
                               </button>
@@ -1008,79 +1106,303 @@ export const AdminModule: React.FC = () => {
 
               {manageTab === 'roles' && (
                 <div>
-                  <div className="row" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 6 }}>
-                    {labRolesData.roles.map((r) => (
-                      <button key={r.id} type="button" className={labSelectedRole?.id === r.id ? 'small primary' : 'small'} onClick={() => setLabSelectedRole(r)}>
-                        {r.name}
-                      </button>
-                    ))}
-                  </div>
-                  {labSelectedRole && (
-                    <div>
-                      <div className="between" style={{ marginBottom: 10 }}>
-                        <strong>{labSelectedRole.name} — Menu &amp; Action Privileges</strong>
+                  <div className="panel" style={{ marginBottom: 14, background: 'var(--bg-subtle, #f8fafc)' }}>
+                    <div className="between" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+                      <strong>Step 1: Select Role in {manageLab.code}</strong>
+                      {labSelectedRole && (
                         <button
                           type="button"
-                          className="primary"
-                          onClick={async () => {
-                            await apiFetch(`/admin/platform/laboratories/${manageLab.id}/roles/${labSelectedRole.id}/permissions`, {
-                              method: 'PUT',
-                              body: JSON.stringify({ permissions: labSelectedRole.permissions, actions: labSelectedRole.actions }),
-                            });
-                            showToast(`Updated ${labSelectedRole.name} permissions`);
-                          }}
+                          className="small primary"
+                          onClick={() =>
+                            setPlatformNewUser({
+                              username: '',
+                              full_name: '',
+                              password: '',
+                              role_id: String(labSelectedRole.id),
+                              location_id: '',
+                            })
+                          }
                         >
-                          Save Role Permissions
+                          + Add Login for {labSelectedRole.name}
                         </button>
-                      </div>
-                      <div className="grid3">
-                        {labRolesData.catalog.map((m: any) => (
-                          <div key={m.menu} style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
-                            <strong style={{ fontSize: 12.5 }}>{m.label}</strong>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
-                              {m.submenus.filter((s: any) => s.key !== 'tadmin').map((s: any) => {
-                                const checked = (labSelectedRole.permissions?.[m.menu] || []).includes(s.key);
-                                return (
-                                  <label key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={(e) => {
-                                        const cur = labSelectedRole.permissions?.[m.menu] || [];
-                                        const nextSubs = e.target.checked ? [...cur, s.key] : cur.filter((x: string) => x !== s.key);
-                                        const nextRole = { ...labSelectedRole, permissions: { ...labSelectedRole.permissions, [m.menu]: nextSubs } };
-                                        setLabSelectedRole(nextRole);
-                                        setLabRolesData({ ...labRolesData, roles: labRolesData.roles.map((r) => (r.id === nextRole.id ? nextRole : r)) });
-                                      }}
-                                    />
-                                    {s.label}
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                      )}
                     </div>
-                  )}
+                    <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                      {labRolesData.roles.map((r) => {
+                        const count = labUsersData.users.filter((u) => u.role_id === r.id).length;
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            className={labSelectedRole?.id === r.id ? 'small primary' : 'small'}
+                            onClick={() => {
+                              setLabSelectedRole(r);
+                              const roleUsers = labUsersData.users.filter((u) => u.role_id === r.id);
+                              const firstUser = roleUsers[0] || null;
+                              setSelectedPlatformUser(firstUser);
+                              setPlatformUserEdit(
+                                firstUser
+                                  ? {
+                                      full_name: firstUser.full_name,
+                                      role_id: String(firstUser.role_id),
+                                      location_id: firstUser.location_id ? String(firstUser.location_id) : '0',
+                                      is_active: Boolean(firstUser.is_active),
+                                    }
+                                  : null,
+                              );
+                            }}
+                          >
+                            {r.name} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {labSelectedRole && (() => {
+                    const roleEmployees = labUsersData.users.filter((u) => u.role_id === labSelectedRole.id);
+                    return (
+                      <div>
+                        <div className="grid2" style={{ gap: 14, marginBottom: 16 }}>
+                          <div className="panel">
+                            <strong style={{ display: 'block', marginBottom: 8 }}>
+                              Step 2: Select Employee / User ({roleEmployees.length} in {labSelectedRole.name})
+                            </strong>
+                            {roleEmployees.length === 0 ? (
+                              <div style={{ fontSize: 12.5, color: 'var(--muted)', padding: '12px 0' }}>
+                                No employees assigned to {labSelectedRole.name} yet.
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                {roleEmployees.map((u) => {
+                                  const isSel = selectedPlatformUser?.id === u.id;
+                                  return (
+                                    <button
+                                      key={u.id}
+                                      type="button"
+                                      className={isSel ? 'primary' : ''}
+                                      style={{ justifyContent: 'space-between', textAlign: 'left', padding: '8px 10px' }}
+                                      onClick={() => {
+                                        setSelectedPlatformUser(u);
+                                        setPlatformUserEdit({
+                                          full_name: u.full_name,
+                                          role_id: String(u.role_id),
+                                          location_id: u.location_id ? String(u.location_id) : '0',
+                                          is_active: Boolean(u.is_active),
+                                        });
+                                      }}
+                                    >
+                                      <span>
+                                        <strong>{u.full_name}</strong> <code>({u.username})</code>
+                                        <span style={{ display: 'block', fontSize: 11, opacity: 0.85 }}>
+                                          CC: {u.location_name || 'All CCs'}
+                                        </span>
+                                      </span>
+                                      <span className={`tag ${u.is_active ? 'green' : 'crit'}`}>
+                                        {u.is_active ? 'Active' : 'Locked'}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="panel">
+                            <strong style={{ display: 'block', marginBottom: 8 }}>
+                              Step 3: Employee Settings {selectedPlatformUser ? `— ${selectedPlatformUser.username}` : ''}
+                            </strong>
+                            {!selectedPlatformUser || !platformUserEdit ? (
+                              <div style={{ fontSize: 12.5, color: 'var(--muted)', padding: '12px 0' }}>
+                                Select an employee on the left to manage their settings, role, collection center scope, status, or password.
+                              </div>
+                            ) : (
+                              <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                <label style={{ gridColumn: 'span 2' }}>
+                                  Full Name
+                                  <input
+                                    value={platformUserEdit.full_name}
+                                    onChange={(e) => setPlatformUserEdit({ ...platformUserEdit, full_name: e.target.value })}
+                                  />
+                                </label>
+                                <label>
+                                  Assigned Role
+                                  <select
+                                    value={platformUserEdit.role_id}
+                                    onChange={(e) => setPlatformUserEdit({ ...platformUserEdit, role_id: e.target.value })}
+                                  >
+                                    {labRolesData.roles.map((r) => (
+                                      <option key={r.id} value={String(r.id)}>{r.name}</option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label>
+                                  Collection Center Scope
+                                  <select
+                                    value={platformUserEdit.location_id}
+                                    onChange={(e) => setPlatformUserEdit({ ...platformUserEdit, location_id: e.target.value })}
+                                  >
+                                    <option value="0">All Collection Centers</option>
+                                    {labUsersData.locations.map((loc) => (
+                                      <option key={loc.id} value={String(loc.id)}>{loc.name}</option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label>
+                                  Account Status
+                                  <select
+                                    value={platformUserEdit.is_active ? '1' : '0'}
+                                    onChange={(e) => setPlatformUserEdit({ ...platformUserEdit, is_active: e.target.value === '1' })}
+                                  >
+                                    <option value="1">Active (Allowed to Login)</option>
+                                    <option value="0">Locked (Blocked)</option>
+                                  </select>
+                                </label>
+                                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    className="small"
+                                    onClick={() => setPlatformResetPass({ id: selectedPlatformUser.id, username: selectedPlatformUser.username, password: '' })}
+                                  >
+                                    Reset Password
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="small"
+                                    onClick={async () => {
+                                      setLabAuditUserId(String(selectedPlatformUser.id));
+                                      const alogs = await apiFetch<any[]>(`/admin/platform/audit-logs?lab_id=${manageLab.id}&user_id=${selectedPlatformUser.id}`);
+                                      setLabAuditLogs(alogs);
+                                      setManageTab('audit');
+                                    }}
+                                  >
+                                    Activity
+                                  </button>
+                                </div>
+                                <div className="row" style={{ gridColumn: 'span 2', justifyContent: 'flex-end', marginTop: 4 }}>
+                                  <button
+                                    type="button"
+                                    className="primary"
+                                    onClick={async () => {
+                                      await apiFetch(`/admin/platform/users/${selectedPlatformUser.id}`, {
+                                        method: 'PATCH',
+                                        body: JSON.stringify({
+                                          full_name: platformUserEdit.full_name,
+                                          role_id: Number(platformUserEdit.role_id),
+                                          location_id: Number(platformUserEdit.location_id),
+                                          is_active: platformUserEdit.is_active,
+                                        }),
+                                      });
+                                      const udata = await apiFetch<any>(`/admin/platform/laboratories/${manageLab.id}/users`);
+                                      setLabUsersData(udata);
+                                      const refreshed = udata.users.find((x: any) => x.id === selectedPlatformUser.id) || null;
+                                      setSelectedPlatformUser(refreshed);
+                                      if (refreshed) {
+                                        const matchedRole = labRolesData.roles.find((r) => r.id === refreshed.role_id);
+                                        if (matchedRole) setLabSelectedRole(matchedRole);
+                                      }
+                                      showToast(`Saved settings for ${selectedPlatformUser.username}`);
+                                    }}
+                                  >
+                                    Save Employee Settings
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="between" style={{ marginBottom: 10 }}>
+                          <strong>{labSelectedRole.name} — Menu &amp; Action Privileges</strong>
+                          <button
+                            type="button"
+                            className="primary"
+                            onClick={async () => {
+                              await apiFetch(`/admin/platform/laboratories/${manageLab.id}/roles/${labSelectedRole.id}/permissions`, {
+                                method: 'PUT',
+                                body: JSON.stringify({ permissions: labSelectedRole.permissions, actions: labSelectedRole.actions }),
+                              });
+                              showToast(`Updated ${labSelectedRole.name} permissions`);
+                            }}
+                          >
+                            Save Role Permissions
+                          </button>
+                        </div>
+                        <div className="grid3">
+                          {labRolesData.catalog.map((m: any) => (
+                            <div key={m.menu} style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
+                              <strong style={{ fontSize: 12.5 }}>{m.label}</strong>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                                {m.submenus.filter((s: any) => s.key !== 'tadmin').map((s: any) => {
+                                  const checked = (labSelectedRole.permissions?.[m.menu] || []).includes(s.key);
+                                  return (
+                                    <label key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={(e) => {
+                                          const cur = labSelectedRole.permissions?.[m.menu] || [];
+                                          const nextSubs = e.target.checked ? [...cur, s.key] : cur.filter((x: string) => x !== s.key);
+                                          const nextRole = { ...labSelectedRole, permissions: { ...labSelectedRole.permissions, [m.menu]: nextSubs } };
+                                          setLabSelectedRole(nextRole);
+                                          setLabRolesData({ ...labRolesData, roles: labRolesData.roles.map((r) => (r.id === nextRole.id ? nextRole : r)) });
+                                        }}
+                                      />
+                                      {s.label}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
               {manageTab === 'audit' && (
-                <table>
-                  <thead><tr><th>Time</th><th>User</th><th>Role</th><th>Action</th><th>Detail</th></tr></thead>
-                  <tbody>
-                    {labAuditLogs.map((a) => (
-                      <tr key={a.id}>
-                        <td>{formatDateTime(a.at)}</td>
-                        <td><strong>{a.username}</strong></td>
-                        <td>{a.role_name}</td>
-                        <td><span className="tag blue">{a.action}</span></td>
-                        <td>{a.entity} #{a.entity_id} {a.new_value ? `→ ${a.new_value}` : ''}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div>
+                  <div className="row" style={{ gap: 8, marginBottom: 10, alignItems: 'flex-end' }}>
+                    <label style={{ margin: 0, minWidth: 240 }}>
+                      Filter by Employee
+                      <select
+                        value={labAuditUserId}
+                        onChange={async (e) => {
+                          const uid = e.target.value;
+                          setLabAuditUserId(uid);
+                          const url = uid
+                            ? `/admin/platform/audit-logs?lab_id=${manageLab.id}&user_id=${uid}`
+                            : `/admin/platform/audit-logs?lab_id=${manageLab.id}`;
+                          const alogs = await apiFetch<any[]>(url);
+                          setLabAuditLogs(alogs);
+                        }}
+                      >
+                        <option value="">All Employees in {manageLab.code}</option>
+                        {labUsersData.users.map((u) => (
+                          <option key={u.id} value={String(u.id)}>
+                            {u.full_name} ({u.username}) — {u.role_name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <table>
+                    <thead><tr><th>Time</th><th>User</th><th>Role</th><th>Action</th><th>Detail</th></tr></thead>
+                    <tbody>
+                      {labAuditLogs.map((a) => (
+                        <tr key={a.id}>
+                          <td>{formatDateTime(a.at)}</td>
+                          <td><strong>{a.username}</strong></td>
+                          <td>{a.role_name}</td>
+                          <td><span className="tag blue">{a.action}</span></td>
+                          <td>{a.entity} #{a.entity_id} {a.new_value ? `→ ${a.new_value}` : ''}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
           </div>

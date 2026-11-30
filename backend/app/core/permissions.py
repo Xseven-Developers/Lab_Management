@@ -115,11 +115,15 @@ MENU_CATALOG: List[Dict] = [
 
 def get_user_permissions(db: Session, user: User) -> Dict[str, List[str]]:
     role_code = user.role.code if user.role else ""
-    if role_code in ("tadmin", "super"):
+    if role_code == "tadmin":
+        # Platform Administrator has a dedicated Admin-only workspace separated from individual lab operations
+        return {
+            "admin": ["tadmin", "centers", "users", "workflow", "numbering", "print", "reg-fields", "workspace", "audit"]
+        }
+    if role_code == "super":
         perms = {m["menu"]: [s["key"] for s in m["submenus"]] for m in MENU_CATALOG}
-        if role_code == "super":
-            # Scope §4.1 & §14.4: Technical Admin sub-page is hidden from Lab Super Admin
-            perms["admin"] = [s for s in perms["admin"] if s != "tadmin"]
+        # Scope §4.1 & §14.4: Technical Admin sub-page is hidden from Lab Super Admin
+        perms["admin"] = [s for s in perms["admin"] if s != "tadmin"]
         return perms
 
     rows = (
