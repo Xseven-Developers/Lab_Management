@@ -798,8 +798,8 @@ export const ReportsModule: React.FC = () => {
                   textAlign: 'left',
                   padding: '12px 14px',
                   borderRadius: 8,
-                  border: isSel ? '1.5px solid var(--accent)' : '1px solid var(--border)',
-                  background: isSel ? 'var(--accent-bg)' : 'var(--surface)',
+                  border: isSel ? '1.5px solid #1d4ed8' : '1px solid var(--border)',
+                  background: isSel ? '#eff6ff' : 'var(--surface)',
                   cursor: 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
@@ -900,7 +900,7 @@ export const ReportsModule: React.FC = () => {
                     'No image yet'
                   )}
                 </div>
-                <label className="small primary" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: '4px 10px', borderRadius: 6, background: 'var(--accent)', color: '#fff', fontSize: 11, fontWeight: 600 }}>
+                <label className="small primary" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: '4px 10px', borderRadius: 6, background: '#1d4ed8', color: '#fff', fontSize: 11, fontWeight: 600 }}>
                   {logos[slot.key] ? 'Replace' : '+ Upload'}
                   <input
                     type="file"
@@ -1006,7 +1006,7 @@ export const ReportsModule: React.FC = () => {
                     Remove
                   </button>
                 )}
-                <label className="small primary" style={{ cursor: 'pointer', padding: '4px 10px', borderRadius: 6, background: 'var(--accent)', color: '#fff', fontSize: 11, fontWeight: 600 }}>
+                <label className="small primary" style={{ cursor: 'pointer', padding: '4px 10px', borderRadius: 6, background: '#1d4ed8', color: '#fff', fontSize: 11, fontWeight: 600 }}>
                   {logos.footer_banner ? 'Replace Footer Image' : '+ Upload Footer Image'}
                   <input
                     type="file"
