@@ -465,26 +465,24 @@ tbody tr {
   }
 }
 
+#print-portal { display: none; }
+
 @media print {
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
   header, nav, aside, footer, .menubar, .seg, button { display: none !important; }
-  body { background: #fff !important; color: #000 !important; }
+  body { background: #fff !important; color: #000 !important; margin: 0 !important; padding: 0 !important; }
   main { padding: 0 !important; margin: 0 !important; max-width: 100% !important; }
-  body.printing-section * { visibility: hidden !important; }
-  body.printing-section .print-target,
-  body.printing-section .print-target * { visibility: visible !important; }
-  body.printing-section .print-target {
-    position: fixed !important;
-    left: 0 !important;
-    top: 0 !important;
+  body.printing-section > *:not(#print-portal) { display: none !important; }
+  body.printing-section > #print-portal {
+    display: block !important;
+    position: static !important;
     width: 100% !important;
-    max-width: 100% !important;
-    border: none !important;
-    box-shadow: none !important;
     background: #fff !important;
-    z-index: 9999 !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
+  #print-portal * { visibility: visible !important; }
 }

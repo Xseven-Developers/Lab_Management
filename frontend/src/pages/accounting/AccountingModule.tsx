@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { apiFetch, apiDownload, apiUpload } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { DatePresetFilter } from '../../components/ui/DatePresetFilter';
-import { formatMoney, formatDateTime, exportToXlsx } from '../../utils/lab';
+import { formatMoney, formatDateTime, exportToXlsx, printSection } from '../../utils/lab';
 
 export const AccountingModule: React.FC = () => {
   const { activeSub, user, navigate, showToast } = useAppStore();
@@ -1533,7 +1533,7 @@ export const AccountingModule: React.FC = () => {
             </div>
             <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
               <button type="button" onClick={() => setPrintInvModal(null)}>Close</button>
-              <button type="button" className="primary" onClick={() => window.print()}>Print Invoice</button>
+              <button type="button" className="primary" onClick={() => printSection('printable-single-invoice')}>Print Invoice</button>
             </div>
           </div>
         </div>

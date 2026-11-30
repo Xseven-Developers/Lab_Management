@@ -21,7 +21,18 @@ from app.services.audit import write_audit
 router = APIRouter(tags=["Patients & Registrations"])
 
 
-def _next_number(db: Session, lab_id: int, kind: str) -> str:
+def _next_number(db: Session, lab_id: int, kind: str, location_id: Optional[int] = None) -> str:
+    from app.db.models import CCNumberingSetting
+    if location_id:
+        cc_ns = db.query(CCNumberingSetting).filter(
+            CCNumberingSetting.lab_id == lab_id,
+            CCNumberingSetting.location_id == location_id,
+            CCNumberingSetting.kind == kind,
+        ).first()
+        if cc_ns:
+            val = cc_ns.next_value
+            cc_ns.next_value += 1
+            return f"{cc_ns.prefix}{val}"
     ns = db.query(NumberingSetting).filter(NumberingSetting.lab_id == lab_id, NumberingSetting.kind == kind).first()
     if not ns:
         ns = NumberingSetting(lab_id=lab_id, kind=kind, prefix=f"{kind}-", frequency="Daily", next_value=1001)
@@ -466,7 +477,7 @@ def create_registration(
         if not patient:
             raise HTTPException(status_code=404, detail="Existing patient not found")
     else:
-        mr_number = _next_number(db, user.lab_id, "MR")
+        mr_number = _next_number(db, user.lab_id, "MR", loc_id)
         patient = Patient(
             lab_id=user.lab_id,
             location_id=loc_id,
@@ -492,7 +503,7 @@ def create_registration(
         db.add(patient)
         db.flush()
 
-    lab_number = _next_number(db, user.lab_id, "LAB")
+    lab_number = _next_number(db, user.lab_id, "LAB", loc_id)
     reg = Registration(
         lab_id=user.lab_id,
         location_id=loc_id,
@@ -568,7 +579,7 @@ def create_registration(
         paid = total
     balance = (total - paid).quantize(Decimal("0.01"))
 
-    inv_number = _next_number(db, user.lab_id, "INV")
+    inv_number = _next_number(db, user.lab_id, "INV", loc_id)
     inv = Invoice(
         lab_id=user.lab_id,
         location_id=loc_id,
@@ -616,7 +627,7 @@ def create_registration(
             ))
 
     # Create Draft Report
-    rpt_number = _next_number(db, user.lab_id, "RPT")
+    rpt_number = _next_number(db, user.lab_id, "RPT", loc_id)
     db.add(Report(lab_id=user.lab_id, registration_id=reg.id, report_number=rpt_number, status="Draft", version_no=1))
 
     write_audit(db, user, "CREATE_REGISTRATION", "registration", reg.id, patient_id=patient.id, new_value=lab_number)

@@ -4,6 +4,7 @@ import { apiFetch, apiDownload } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { DatePresetFilter } from '../../components/ui/DatePresetFilter';
 import { FlagBadge } from '../../components/ui/FlagBadge';
+import { ReportRenderer } from '../../components/ui/ReportRenderer';
 import { formatDateTime, printSection, exportToXlsx } from '../../utils/lab';
 
 export function computeLiveFlag(param: any, raw: string): string | null {
@@ -42,7 +43,7 @@ export const ResultsModule: React.FC = () => {
   const [pendingFilter, setPendingFilter] = useState<string>('All');
   const [reportSearch, setReportSearch] = useState('');
   const [wbTab, setWbTab] = useState<'result' | 'notes' | 'report' | 'history'>('result');
-  const [reportFormat, setReportFormat] = useState<'A4' | 'Half' | 'Thermal'>('A4');
+  const [previewReportModal, setPreviewReportModal] = useState<any>(null);
   const [returnModal, setReturnModal] = useState<{ rtId: number; comment: string } | null>(null);
   const [commModal, setCommModal] = useState<{ id: number; notified_to: string; method: string; notes: string; rtId?: number } | null>(null);
   const [critRecordedRt, setCritRecordedRt] = useState<Record<number, boolean>>({});
@@ -485,19 +486,42 @@ export const ResultsModule: React.FC = () => {
                   <td><span className={`tag ${r.status === 'Released' ? 'green' : 'amber'}`}>{r.status}</span></td>
                   <td>v{r.version_no}</td>
                   <td>
-                    <button
-                      type="button"
-                      className="small primary"
-                      onClick={() => apiDownload(`/reports/${r.id}/pdf`, `${r.report_number}.pdf`)}
-                    >
-                      <Download size={13} /> Download Report PDF
-                    </button>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={async () => {
+                          const det = await apiFetch<any>(`/reports/${r.id}/preview`);
+                          setPreviewReportModal(det);
+                        }}
+                      >
+                        View Report
+                      </button>
+                      <button
+                        type="button"
+                        className="small primary"
+                        onClick={() => apiDownload(`/reports/${r.id}/pdf`, `${r.report_number}.pdf`)}
+                      >
+                        <Download size={13} /> Download PDF
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        {previewReportModal && (
+          <div className="modal-backdrop" onClick={() => setPreviewReportModal(null)}>
+            <div className="modal-card" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Report Viewer — {previewReportModal.report_number || previewReportModal.lab_number}</h2>
+                <button type="button" className="small" onClick={() => setPreviewReportModal(null)}>✕ Close</button>
+              </div>
+              <ReportRenderer detail={previewReportModal} printId="patient-report-modal-print" />
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -536,13 +560,36 @@ export const ResultsModule: React.FC = () => {
             Search
           </button>
         </div>
-        <DatePresetFilter
-          onApply={(df, dt) => {
-            setDateFrom(df);
-            setDateTo(dt);
-            loadWorklist(df, dt, statusBtn, search);
-          }}
-        />
+        <div className="between" style={{ marginTop: 10, gap: 10, flexWrap: 'wrap' }}>
+          <div className="seg">
+            {[
+              { k: 'All', lbl: 'All' },
+              { k: 'Pending', lbl: 'Pending' },
+              { k: 'Saved', lbl: 'Saved' },
+              { k: 'Verified', lbl: 'Verified' },
+              { k: 'Approved', lbl: 'Approved' },
+            ].map((b) => (
+              <button
+                key={b.k}
+                type="button"
+                className={statusBtn === b.k ? 'active' : ''}
+                onClick={() => {
+                  setStatusBtn(b.k);
+                  loadWorklist(dateFrom, dateTo, b.k, search, doctorFilter);
+                }}
+              >
+                {b.lbl}
+              </button>
+            ))}
+          </div>
+          <DatePresetFilter
+            onApply={(df, dt) => {
+              setDateFrom(df);
+              setDateTo(dt);
+              loadWorklist(df, dt, statusBtn, search, doctorFilter);
+            }}
+          />
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 16, alignItems: 'start' }}>
@@ -550,20 +597,9 @@ export const ResultsModule: React.FC = () => {
         <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
           <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)' }}>
             <div className="between" style={{ marginBottom: 8 }}>
-              <strong style={{ fontSize: 13.5 }}>Registrations</strong>
-              <span style={{ fontSize: 12, color: 'var(--muted)' }}>{worklist.length} {statusBtn.toLowerCase()}</span>
+              <strong style={{ fontSize: 13.5 }}>Registrations ({statusBtn})</strong>
+              <span style={{ fontSize: 12, color: 'var(--muted)' }}>{worklist.length} found</span>
             </div>
-            <select
-              value={statusBtn}
-              onChange={(e) => setStatusBtn(e.target.value)}
-              style={{ width: '100%', marginBottom: 8 }}
-            >
-              <option value="Pending">All pending</option>
-              <option value="All">All registrations</option>
-              <option value="Saved">Saved</option>
-              <option value="Verified">Verified</option>
-              <option value="Approved">Approved</option>
-            </select>
             <input
               type="text"
               value={search}
@@ -697,142 +733,25 @@ export const ResultsModule: React.FC = () => {
               </div>
 
               {wbTab === 'report' && (
-                <div>
-                  <div className="between" style={{ marginBottom: 14 }}>
-                    <div className="row">
-                      <span style={{ fontSize: 12, color: 'var(--muted)' }}>Format:</span>
-                      <div className="seg">
-                        {(['A4', 'Half', 'Thermal'] as const).map((f) => (
-                          <button key={f} type="button" className={reportFormat === f ? 'active' : ''} onClick={() => setReportFormat(f)}>
-                            {f === 'Half' ? 'A4 Half' : f}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="row">
-                      <button type="button" className="small" onClick={() => printSection('printable-report')}>Print Report</button>
-                      <button
-                        type="button"
-                        className="small"
-                        onClick={() => {
-                          const msg = encodeURIComponent(`Lab Report Ready: ${detail.patient_name} (${detail.lab_number}) — Report No: ${detail.report_number}`);
-                          window.open(`https://wa.me/?text=${msg}`, '_blank');
-                        }}
-                      >
-                        WhatsApp Report
-                      </button>
-                      {detail.report_id && (
-                        <button type="button" className="small primary" onClick={() => apiDownload(`/reports/${detail.report_id}/pdf`, `${detail.report_number}.pdf`)}>
-                          <Download size={13} /> Download PDF
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div style={{ background: 'var(--surface2)', padding: 20, borderRadius: 8 }}>
-                    <div
-                      id="printable-report"
-                      style={{
-                        background: '#fff',
-                        color: '#111',
-                        border: '1px solid #d4d9df',
-                        borderRadius: 4,
-                        boxShadow: '0 4px 18px rgba(0,0,0,0.08)',
-                        padding: reportFormat === 'Thermal' ? 14 : 32,
-                        maxWidth: reportFormat === 'Thermal' ? 340 : reportFormat === 'Half' ? 620 : 760,
-                        margin: '0 auto',
-                      }}
-                    >
-                      <div className="between" style={{ borderBottom: '1.5px solid #cbd5e1', paddingBottom: 10, marginBottom: 12 }}>
-                        <div>
-                          <div style={{ fontSize: reportFormat === 'Thermal' ? 14 : 18, fontWeight: 700, color: '#1f2430' }}>Lab Software Diagnostics</div>
-                          <div style={{ fontSize: 11, color: '#6b7280' }}>Main Boulevard, Lahore · Tel: 042-3577-0000</div>
-                        </div>
-                        <div style={{ width: 34, height: 34, borderRadius: 6, background: '#1f2430', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>
-                          L
-                        </div>
-                      </div>
-
-                      <div style={{ textAlign: 'center', fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', color: '#374151', marginBottom: 12 }}>
-                        LABORATORY INVESTIGATION REPORT
-                      </div>
-
-                      <div style={{ background: '#f3f4f6', borderRadius: 6, padding: '10px 14px', marginBottom: 16, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 16px', fontSize: 11.5 }}>
-                        <div><span style={{ color: '#6b7280' }}>Patient:</span> <strong>{detail.patient_name}</strong></div>
-                        <div><span style={{ color: '#6b7280' }}>Lab No:</span> <strong>{detail.lab_number}</strong></div>
-                        <div><span style={{ color: '#6b7280' }}>Age / Sex:</span> {detail.age_years || '—'} years / {detail.gender}</div>
-                        <div><span style={{ color: '#6b7280' }}>MR Number:</span> {detail.mr_number}</div>
-                        <div><span style={{ color: '#6b7280' }}>Referring Doctor:</span> {detail.doctor_name}</div>
-                        <div><span style={{ color: '#6b7280' }}>Registered:</span> {formatDateTime(detail.registered_at)}</div>
-                        <div><span style={{ color: '#6b7280' }}>Report No:</span> {detail.report_number}</div>
-                        <div><span style={{ color: '#6b7280' }}>Status:</span> <strong>{detail.report_status}</strong></div>
-                      </div>
-
-                      {detail.tests.map((rt: any) => (
-                        <div key={rt.registration_test_id} style={{ marginBottom: 16 }}>
-                          <div style={{ background: '#e5e7eb', padding: '5px 10px', fontSize: 12, fontWeight: 700, color: '#1f2430', borderRadius: 3 }}>
-                            {rt.test_name} ({rt.test_code})
-                          </div>
-                          <table style={{ marginTop: 4, fontSize: reportFormat === 'Thermal' ? 10.5 : 12, tableLayout: 'fixed', width: '100%' }}>
-                            <thead>
-                              <tr>
-                                <th style={{ background: '#fff', fontSize: reportFormat === 'Thermal' ? 9.5 : 10.5, width: reportFormat === 'Thermal' ? '34%' : undefined }}>INVESTIGATION</th>
-                                <th style={{ background: '#fff', fontSize: reportFormat === 'Thermal' ? 9.5 : 10.5, width: reportFormat === 'Thermal' ? '20%' : undefined }}>RESULT</th>
-                                {reportFormat !== 'Thermal' && (
-                                  <th style={{ background: '#fff', fontSize: 10.5 }}>FLAG</th>
-                                )}
-                                <th style={{ background: '#fff', fontSize: reportFormat === 'Thermal' ? 9.5 : 10.5, width: reportFormat === 'Thermal' ? '16%' : undefined }}>UNIT</th>
-                                <th style={{ background: '#fff', fontSize: reportFormat === 'Thermal' ? 9.5 : 10.5, width: reportFormat === 'Thermal' ? '30%' : undefined }}>REFERENCE INTERVAL</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {rt.parameters.map((p: any) => {
-                                const k = `${rt.registration_test_id}_${p.parameter_id}`;
-                                const liveFlag = computeLiveFlag(p, values[k] ?? '') ?? p.flag;
-                                return (
-                                  <tr key={p.parameter_id}>
-                                    <td style={{ wordBreak: 'break-word' }}>{p.name}</td>
-                                    <td><strong>{values[k] || '—'}</strong></td>
-                                    {reportFormat !== 'Thermal' && (
-                                      <td>{liveFlag ? <FlagBadge flag={liveFlag} /> : ''}</td>
-                                    )}
-                                    <td style={{ color: '#6b7280', wordBreak: 'break-word' }}>{p.unit}</td>
-                                    <td style={{ color: '#6b7280', wordBreak: 'break-word' }}>{p.normal_range_text}</td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                          {rt.parameters.some((p: any) => interps[`${rt.registration_test_id}_${p.parameter_id}`]) && (
-                            <div style={{ marginTop: 6, fontSize: 11.5, color: '#374151', paddingLeft: 6 }}>
-                              <strong>Interpretation:</strong>{' '}
-                              {rt.parameters.map((p: any) => interps[`${rt.registration_test_id}_${p.parameter_id}`]).filter(Boolean).join(' · ')}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-
-                      <div className="between" style={{ borderTop: '1px solid #d4d9df', paddingTop: 12, marginTop: 16, fontSize: 11, color: '#4b5563' }}>
-                        <div>
-                          <div><strong>Technical verification</strong></div>
-                          <div>{detail.tests.some((t: any) => t.verified_at) ? 'Verified' : 'Pending'}</div>
-                        </div>
-                        <div style={{ textAlign: 'right' }}>
-                          <div><strong>Consultant Pathologist</strong></div>
-                          <div>Dr. Sana Tariq</div>
-                        </div>
-                      </div>
-
-                      <div style={{ textAlign: 'center', marginTop: 14 }}>
-                        <div style={{ height: 26, width: 150, margin: '0 auto 3px', background: 'repeating-linear-gradient(90deg,#111 0 2px,transparent 2px 4px,#111 4px 7px,transparent 7px 9px,#111 9px 10px,transparent 10px 13px)' }} />
-                        <div style={{ fontFamily: 'monospace', fontSize: 10.5, letterSpacing: 1 }}>{detail.lab_number}</div>
-                      </div>
-
-                      <div style={{ textAlign: 'center', fontSize: 10, color: '#6b7280', marginTop: 10, borderTop: '1px solid #e5e7eb', paddingTop: 6 }}>
-                        Result Entry Time: {detail.tests.map((t: any) => t.entered_at ? `${t.test_code}: ${formatDateTime(t.entered_at)}` : '').filter(Boolean).join(', ') || 'Pending'} · Report results must be correlated with clinical history.
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <ReportRenderer
+                  detail={{
+                    ...detail,
+                    tests: detail.tests.map((rt: any) => ({
+                      ...rt,
+                      parameters: (rt.parameters || []).map((p: any) => {
+                        const k = `${rt.registration_test_id}_${p.parameter_id}`;
+                        const liveVal = values[k] ?? p.value_text ?? '';
+                        const liveFlag = computeLiveFlag(p, liveVal) ?? p.flag;
+                        return {
+                          ...p,
+                          value_text: liveVal,
+                          flag: liveFlag,
+                          interpretation: interps[k] ?? p.interpretation,
+                        };
+                      }),
+                    })),
+                  }}
+                />
               )}
 
               {wbTab === 'notes' && (

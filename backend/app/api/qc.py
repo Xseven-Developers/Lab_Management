@@ -102,7 +102,7 @@ def add_qc_run(payload: AddQCRunRequest, user: User = Depends(get_current_user),
     lot = db.query(QCLot).filter(QCLot.id == payload.lot_id, QCLot.lab_id == user.lab_id).first()
     if not lot:
         raise HTTPException(status_code=404, detail="QC Lot not found")
-    recent = db.query(QCRun).filter(QCRun.lot_id == lot.id).order_by(QCRun.run_at.desc()).limit(5).all()
+    recent = db.query(QCRun).filter(QCRun.lot_id == lot.id).order_by(QCRun.run_at.desc()).limit(10).all()
     val = Decimal(str(payload.obtained_value))
     status_res, rule = evaluate_westgard(val, Decimal(lot.target_mean), Decimal(lot.sd), recent)
     cv = (Decimal(lot.sd) / Decimal(lot.target_mean) * Decimal("100")).quantize(Decimal("0.01")) if lot.target_mean else Decimal("0")

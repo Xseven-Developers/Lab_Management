@@ -48,6 +48,8 @@ def list_tests(
             "method": t.method,
             "tat_hours": t.tat_hours,
             "base_rate": float(t.base_rate),
+            "report_template": t.report_template or "Standard laboratory A4",
+            "report_body_style": getattr(t, "report_body_style", None) or "Standard Table",
             "is_active": t.is_active,
             "param_count": counts.get(t.id, 0),
         })
@@ -106,6 +108,7 @@ def get_test_detail(test_id: int, user: User = Depends(get_current_user), db: Se
         "tat_hours": t.tat_hours,
         "base_rate": float(t.base_rate),
         "report_template": t.report_template or "Standard laboratory A4",
+        "report_body_style": getattr(t, "report_body_style", None) or "Standard Table",
         "is_active": t.is_active,
         "parameters": params_out,
         "interpretations": [
@@ -175,6 +178,7 @@ class TestCreate(BaseModel):
     tat_hours: int = 6
     base_rate: float = 500.0
     report_template: str = "Standard laboratory A4"
+    report_body_style: str = "Standard Table"
     is_active: bool = True
     parameters: Optional[List[TestParamItemIn]] = None
     interpretations: Optional[List[TestInterpItemIn]] = None
@@ -329,6 +333,7 @@ def create_test(payload: TestCreate, user: User = Depends(get_current_user), db:
         tat_hours=payload.tat_hours,
         base_rate=Decimal(str(payload.base_rate)),
         report_template=payload.report_template,
+        report_body_style=payload.report_body_style,
         is_active=payload.is_active,
     )
     db.add(t)
@@ -353,6 +358,7 @@ class TestUpdateIn(BaseModel):
     tat_hours: Optional[int] = None
     base_rate: Optional[float] = None
     report_template: Optional[str] = None
+    report_body_style: Optional[str] = None
     is_active: Optional[bool] = None
     parameters: Optional[List[TestParamItemIn]] = None
     interpretations: Optional[List[TestInterpItemIn]] = None
@@ -383,6 +389,8 @@ def update_test(test_id: int, payload: TestUpdateIn, user: User = Depends(get_cu
         t.base_rate = Decimal(str(payload.base_rate))
     if payload.report_template is not None:
         t.report_template = payload.report_template
+    if payload.report_body_style is not None:
+        t.report_body_style = payload.report_body_style
     if payload.is_active is not None:
         t.is_active = payload.is_active
     name_to_pid: dict = {}

@@ -146,29 +146,42 @@ def get_user_permissions(db: Session, user: User) -> Dict[str, List[str]]:
         except Exception:
             disabled_set = set(x.strip() for x in disabled_row.setting_value.split(",") if x.strip())
 
-    if role_code == "super":
-        perms = {
-            m["menu"]: [s["key"] for s in m["submenus"]]
-            for m in MENU_CATALOG
-            if m["menu"] not in disabled_set
-        }
-        # Scope §4.1 & §14.4: Technical Admin sub-page is hidden from Lab Super Admin
-        if "admin" in perms:
-            perms["admin"] = [s for s in perms["admin"] if s != "tadmin"]
-        return perms
-
-    rows = (
-        db.query(RolePermission)
-        .filter(RolePermission.role_id == user.role_id, RolePermission.allowed == True)
-        .all()
-    )
     result: Dict[str, List[str]] = {}
-    for r in rows:
-        if r.menu_key in disabled_set:
-            continue
-        result.setdefault(r.menu_key, [])
-        if r.submenu_key not in result[r.menu_key]:
-            result[r.menu_key].append(r.submenu_key)
+    if role_code == "super":
+        for m in MENU_CATALOG:
+            if m["menu"] not in disabled_set:
+                result[m["menu"]] = [s["key"] for s in m["submenus"] if not (m["menu"] == "admin" and s["key"] == "tadmin")]
+    else:
+        rows = (
+            db.query(RolePermission)
+            .filter(RolePermission.role_id == user.role_id, RolePermission.allowed == True)
+            .all()
+        )
+        for r in rows:
+            if r.menu_key in disabled_set or r.menu_key == "_actions":
+                continue
+            result.setdefault(r.menu_key, [])
+            if r.submenu_key not in result[r.menu_key]:
+                result[r.menu_key].append(r.submenu_key)
+
+    # Apply per-user menu grants / revocations (allow & deny)
+    if getattr(user, "custom_permissions_json", None):
+        try:
+            ov = json.loads(user.custom_permissions_json)
+            for mkey, subs in (ov.get("allow") or {}).items():
+                if mkey in disabled_set:
+                    continue
+                result.setdefault(mkey, [])
+                for s in subs:
+                    if s not in result[mkey]:
+                        result[mkey].append(s)
+            for mkey, subs in (ov.get("deny") or {}).items():
+                if mkey in result:
+                    result[mkey] = [s for s in result[mkey] if s not in subs]
+                    if not result[mkey]:
+                        del result[mkey]
+        except Exception:
+            pass
     return result
 
 

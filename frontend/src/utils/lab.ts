@@ -59,11 +59,19 @@ export function printSection(elementId: string) {
     window.print();
     return;
   }
-  el.classList.add('print-target');
+  const existing = document.getElementById('print-portal');
+  if (existing) existing.remove();
+  const portal = document.createElement('div');
+  portal.id = 'print-portal';
+  const clone = el.cloneNode(true) as HTMLElement;
+  clone.style.maxWidth = '100%';
+  clone.style.margin = '0 auto';
+  portal.appendChild(clone);
+  document.body.appendChild(portal);
   document.body.classList.add('printing-section');
   window.print();
   setTimeout(() => {
     document.body.classList.remove('printing-section');
-    el.classList.remove('print-target');
-  }, 500);
+    portal.remove();
+  }, 600);
 }
