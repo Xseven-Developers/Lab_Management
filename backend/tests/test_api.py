@@ -414,6 +414,45 @@ def test_multi_lab_platform_controls(client: TestClient):
     assert blocked_login.status_code == 403
 
 
+def test_master_admin_8_menu_controls_and_locks(client: TestClient):
+    tadmin_token = _login(client, "techadmin", "tech123")
+    th = {"Authorization": f"Bearer {tadmin_token}"}
+
+    # 1. Master Overview & Global MSDS Master
+    ov = client.get("/api/v1/admin/platform/overview", headers=th)
+    assert ov.status_code == 200 and "total_labs" in ov.json()
+    msds = client.get("/api/v1/admin/platform/msds-master", headers=th)
+    assert msds.status_code == 200 and len(msds.json()) > 0
+
+    # 2. Module flags: disable 'qc' for lab 1, verify lab 1 super admin no longer sees 'qc' in /auth/me, then restore
+    mod_put = client.put("/api/v1/admin/platform/laboratories/1/modules", headers=th, json={"disabled_modules": ["qc"]})
+    assert mod_put.status_code == 200
+    super_token = _login(client, "admin", "admin123")
+    me_no_qc = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {super_token}"}).json()
+    assert "qc" not in me_no_qc["permissions"]
+    client.put("/api/v1/admin/platform/laboratories/1/modules", headers=th, json={"disabled_modules": []})
+
+    # 3. Lock engine: lock rule #1 from Master Admin, verify Lab Admin gets 403, then unlock
+    ctrls = client.get("/api/v1/admin/platform/laboratories/1/controls", headers=th).json()
+    rule0 = ctrls["rules"][0]
+    client.put("/api/v1/admin/platform/laboratories/1/controls", headers=th, json={"rules": [{"id": rule0["id"], "enabled": rule0["enabled"], "is_locked_by_master": True}]})
+    locked_res = client.put(f"/api/v1/admin/workflow-rules/{rule0['id']}?enabled={not rule0['enabled']}", headers={"Authorization": f"Bearer {super_token}"})
+    assert locked_res.status_code == 403
+    client.put("/api/v1/admin/platform/laboratories/1/controls", headers=th, json={"rules": [{"id": rule0["id"], "enabled": rule0["enabled"], "is_locked_by_master": False}]})
+
+    # 4. Hardware OS Agent pairing + heartbeat + Impersonate + Snapshot
+    ag = client.post("/api/v1/admin/platform/agents", headers=th, json={"lab_id": 1, "name": "Test Reception PC", "os_type": "Windows"})
+    assert ag.status_code == 200
+    hb = client.post("/api/v1/admin/platform/agents/heartbeat", json={"pairing_token": ag.json()["pairing_token"], "os_type": "Windows", "hostname": "WIN-LAB-01"})
+    assert hb.status_code == 200 and hb.json()["ok"] is True
+    client.delete(f"/api/v1/admin/platform/agents/{ag.json()['id']}", headers=th)
+
+    imp = client.post("/api/v1/admin/platform/laboratories/1/impersonate", headers=th)
+    assert imp.status_code == 200 and "access_token" in imp.json()
+    snap = client.get("/api/v1/admin/platform/laboratories/1/snapshot", headers=th)
+    assert snap.status_code == 200 and snap.json()["laboratory"]["id"] == 1
+
+
 
 
 

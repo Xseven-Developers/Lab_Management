@@ -833,6 +833,7 @@ class NumberingSetting(Base):
     prefix = Column(String(20), nullable=False)
     frequency = Column(String(20), nullable=False, default="Daily")
     next_value = Column(Integer, nullable=False, default=1)
+    is_locked_by_master = Column(Boolean, default=False, nullable=False)
     __table_args__ = (UniqueConstraint("lab_id", "kind", name="uq_numbering_kind"),)
 
 
@@ -856,6 +857,7 @@ class RegistrationFieldSetting(Base):
     label = Column(String(100), nullable=False)
     visibility = Column(String(20), nullable=False, default="Shown")
     sort_order = Column(Integer, nullable=False, default=1)
+    is_locked_by_master = Column(Boolean, default=False, nullable=False)
     __table_args__ = (UniqueConstraint("lab_id", "field_key", name="uq_reg_field"),)
 
 
@@ -866,6 +868,7 @@ class WorkflowRule(Base):
     rule_key = Column(String(80), nullable=False)
     label = Column(String(200), nullable=False)
     enabled = Column(Boolean, default=False, nullable=False)
+    is_locked_by_master = Column(Boolean, default=False, nullable=False)
     __table_args__ = (UniqueConstraint("lab_id", "rule_key", name="uq_workflow_rule"),)
 
 
@@ -905,3 +908,18 @@ class WhatsAppTemplate(Base):
     message_text = Column(Text, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     __table_args__ = (UniqueConstraint("lab_id", "event_key", name="uq_whatsapp_tpl"),)
+
+
+class HardwareAgent(Base):
+    __tablename__ = "hardware_agents"
+    id = Column(Integer, primary_key=True)
+    lab_id = Column(Integer, ForeignKey("laboratories.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    os_type = Column(String(30), nullable=False, default="Windows")  # Windows | macOS | Linux
+    hostname = Column(String(120), nullable=True)
+    pairing_token = Column(String(120), unique=True, nullable=False)
+    printer_status = Column(String(80), nullable=False, default="Ready")
+    hl7_port_status = Column(String(80), nullable=False, default="Listening")
+    status = Column(String(30), nullable=False, default="Offline")  # Online | Offline
+    last_heartbeat_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

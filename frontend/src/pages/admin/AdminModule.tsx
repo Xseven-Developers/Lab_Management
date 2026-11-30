@@ -4,7 +4,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { formatDateTime } from '../../utils/lab';
 
 export const AdminModule: React.FC = () => {
-  const { activeSub, showToast } = useAppStore();
+  const { activeSub, showToast, startImpersonation, navigate } = useAppStore();
   const [locations, setLocations] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [rolesData, setRolesData] = useState<any>({ roles: [], catalog: [] });
@@ -67,6 +67,16 @@ export const AdminModule: React.FC = () => {
   const [selectedPlatformUser, setSelectedPlatformUser] = useState<any>(null);
   const [platformUserEdit, setPlatformUserEdit] = useState<{ full_name: string; role_id: string; location_id: string; is_active: boolean } | null>(null);
   const [labAuditUserId, setLabAuditUserId] = useState<string>('');
+  const [platformOverview, setPlatformOverview] = useState<any>(null);
+  const [platformAgents, setPlatformAgents] = useState<any[]>([]);
+  const [msdsMaster, setMsdsMaster] = useState<any[]>([]);
+  const [moduleLabId, setModuleLabId] = useState<string>('');
+  const [labModules, setLabModules] = useState<{ disabled_modules: string[]; modules: any[] }>({ disabled_modules: [], modules: [] });
+  const [overrideLabId, setOverrideLabId] = useState<string>('');
+  const [overrideControls, setOverrideControls] = useState<{ rules: any[]; settings: any[]; numbering: any[]; reg_fields: any[] }>({ rules: [], settings: [], numbering: [], reg_fields: [] });
+  const [newAgentModal, setNewAgentModal] = useState<{ lab_id: string; name: string; os_type: string } | null>(null);
+  const [supportLabId, setSupportLabId] = useState<string>('');
+  const [platformAuditLogs, setPlatformAuditLogs] = useState<any[]>([]);
 
   const loadCentersAndUsers = () => {
     apiFetch<any[]>('/admin/locations').then(setLocations);
@@ -95,8 +105,40 @@ export const AdminModule: React.FC = () => {
       apiFetch<any[]>('/admin/users').then(setUsers).catch(() => {});
       apiFetch('/admin/roles').then(setRolesData).catch(() => {});
     }
-    if (activeSub === 'tadmin') apiFetch<any[]>('/admin/platform/laboratories').then(setLabs);
+    if (activeSub === 'tadmin' || activeSub.startsWith('master-')) {
+      apiFetch<any[]>('/admin/platform/laboratories').then((ls) => {
+        setLabs(ls);
+        const firstId = ls[0]?.id ? String(ls[0].id) : '';
+        if (!moduleLabId && firstId) setModuleLabId(firstId);
+        if (!overrideLabId && firstId) setOverrideLabId(firstId);
+        if (!supportLabId && firstId) setSupportLabId(firstId);
+      });
+      if (activeSub === 'tadmin' || activeSub === 'master-overview') {
+        apiFetch<any>('/admin/platform/overview').then(setPlatformOverview).catch(() => {});
+      }
+      if (activeSub === 'master-msds') {
+        apiFetch<any[]>('/admin/platform/msds-master').then(setMsdsMaster).catch(() => {});
+      }
+      if (activeSub === 'master-agents') {
+        apiFetch<any[]>('/admin/platform/agents').then(setPlatformAgents).catch(() => {});
+      }
+      if (activeSub === 'master-support') {
+        apiFetch<any[]>('/admin/platform/audit-logs').then(setPlatformAuditLogs).catch(() => {});
+      }
+    }
   }, [activeSub]);
+
+  useEffect(() => {
+    if (activeSub === 'master-modules' && moduleLabId) {
+      apiFetch<any>(`/admin/platform/laboratories/${moduleLabId}/modules`).then(setLabModules).catch(() => {});
+    }
+  }, [activeSub, moduleLabId]);
+
+  useEffect(() => {
+    if (activeSub === 'master-overrides' && overrideLabId) {
+      apiFetch<any>(`/admin/platform/laboratories/${overrideLabId}/controls`).then(setOverrideControls).catch(() => {});
+    }
+  }, [activeSub, overrideLabId]);
 
   if (activeSub === 'users') {
     return (
@@ -227,14 +269,24 @@ export const AdminModule: React.FC = () => {
         <div className="panel">
           {rules.map((r) => (
             <div key={r.id} className="between" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-              <span>{r.label}</span>
+              <span>
+                {r.label}
+                {r.is_locked_by_master && (
+                  <span className="tag amber" style={{ marginLeft: 8, fontSize: 11 }}>Locked by Master</span>
+                )}
+              </span>
               <input
                 type="checkbox"
                 checked={r.enabled}
+                disabled={Boolean(r.is_locked_by_master)}
                 onChange={async (e) => {
-                  await apiFetch(`/admin/workflow-rules/${r.id}?enabled=${e.target.checked}`, { method: 'PUT' });
-                  setRules(rules.map((x) => (x.id === r.id ? { ...x, enabled: e.target.checked } : x)));
-                  showToast('Workflow rule updated');
+                  try {
+                    await apiFetch(`/admin/workflow-rules/${r.id}?enabled=${e.target.checked}`, { method: 'PUT' });
+                    setRules(rules.map((x) => (x.id === r.id ? { ...x, enabled: e.target.checked } : x)));
+                    showToast('Workflow rule updated');
+                  } catch (err: any) {
+                    showToast(err.message || 'Locked by Master Administrator');
+                  }
                 }}
               />
             </div>
@@ -579,7 +631,7 @@ export const AdminModule: React.FC = () => {
     );
   }
 
-  if (activeSub === 'tadmin') {
+  if (activeSub === 'tadmin' || activeSub.startsWith('master-')) {
     const reloadLabs = () => apiFetch<any[]>('/admin/platform/laboratories').then(setLabs);
     const openManageLab = async (lab: any, initialTab: 'plan' | 'rules' | 'users' | 'roles' | 'audit' = 'plan') => {
       setManageLab({ ...lab });
@@ -623,14 +675,110 @@ export const AdminModule: React.FC = () => {
     const totalSamples = labs.reduce((s, l) => s + (l.samples_total || 0), 0);
     const activeLabs = labs.filter((l) => l.status === 'active').length;
     const totalLogins = labs.reduce((s, l) => s + (l.users_active || 0), 0);
+    const isOverview = activeSub === 'tadmin' || activeSub === 'master-overview';
+    const isLabs = activeSub === 'master-labs';
 
     return (
       <div>
+        {isOverview && (
+          <div>
+            <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h1 style={{ margin: 0 }}>1. Master Overview — Live Fleet Command Center</h1>
+                <div className="sub" style={{ marginBottom: 0 }}>
+                  Live fleet telemetry across all client laboratories, critical alerts, OS hardware agents &amp; expiring subscriptions
+                </div>
+              </div>
+              <div className="row" style={{ gap: 8 }}>
+                <button type="button" className="primary" onClick={() => navigate('admin', 'master-labs')}>
+                  Manage Labs &amp; Logins
+                </button>
+                <button type="button" onClick={() => navigate('admin', 'master-agents')}>
+                  OS Hardware Agents
+                </button>
+              </div>
+            </div>
+            <div className="kpis">
+              <div className="kpi-card shade-1"><div><div className="kpi-lbl">Total Labs (Active)</div><div className="kpi-num">{labs.length} ({activeLabs})</div></div></div>
+              <div className="kpi-card shade-2"><div><div className="kpi-lbl">Patients Today (All Labs)</div><div className="kpi-num">{platformOverview?.total_patients_today ?? 0}</div></div></div>
+              <div className="kpi-card shade-3"><div><div className="kpi-lbl">Samples (Today / Total)</div><div className="kpi-num">{platformOverview?.total_samples_today ?? 0} / {totalSamples}</div></div></div>
+              <div className="kpi-card shade-4"><div><div className="kpi-lbl">Combined Revenue</div><div className="kpi-num">Rs {Number(platformOverview?.combined_revenue || 0).toLocaleString()}</div></div></div>
+            </div>
+            <div className="grid2" style={{ gap: 14, marginBottom: 14 }}>
+              <div className="panel">
+                <h3 style={{ marginTop: 0 }}>Fleet Health &amp; Alerts</h3>
+                <div className="between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                  <span>Pending Critical Result Alerts</span>
+                  <span className="tag crit">{platformOverview?.pending_critical_alerts ?? 0}</span>
+                </div>
+                <div className="between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                  <span>Hardware OS Agents (Online / Offline)</span>
+                  <span><strong style={{ color: '#059669' }}>{platformOverview?.online_agents ?? 0}</strong> / <strong style={{ color: '#dc2626' }}>{platformOverview?.offline_agents ?? 0}</strong></span>
+                </div>
+                <div className="between" style={{ padding: '8px 0' }}>
+                  <span>Active Employee Logins</span>
+                  <strong>{totalLogins}</strong>
+                </div>
+              </div>
+              <div className="panel">
+                <h3 style={{ marginTop: 0 }}>Expiring Lab Subscriptions (30d)</h3>
+                {(!platformOverview?.expiring_labs || platformOverview.expiring_labs.length === 0) ? (
+                  <div style={{ color: 'var(--muted)', fontSize: 13 }}>No labs expiring in the next 30 days.</div>
+                ) : (
+                  <table>
+                    <thead><tr><th>Code</th><th>Lab</th><th>Expiry</th></tr></thead>
+                    <tbody>
+                      {platformOverview.expiring_labs.map((el: any) => (
+                        <tr key={el.id}><td><code>{el.code}</code></td><td>{el.name}</td><td><span className="tag amber">{el.expiry}</span></td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+            <div className="panel">
+              <h3 style={{ marginTop: 0 }}>All Client Laboratories Quick View</h3>
+              <table>
+                <thead><tr><th>Code</th><th>Laboratory</th><th>Plan</th><th>Samples</th><th>Status</th><th>Quick Actions</th></tr></thead>
+                <tbody>
+                  {labs.map((l) => (
+                    <tr key={l.id}>
+                      <td><code><strong>{l.code}</strong></code></td>
+                      <td><strong>{l.name}</strong></td>
+                      <td>{l.subscription_plan}</td>
+                      <td>{l.samples_today ?? 0} / {l.samples_total ?? 0}</td>
+                      <td><span className={`tag ${l.status === 'active' ? 'green' : 'crit'}`}>{l.status}</span></td>
+                      <td>
+                        <div className="row" style={{ gap: 6 }}>
+                          <button type="button" className="small primary" onClick={() => openManageLab(l, 'roles')}>Controls</button>
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={async () => {
+                              const res = await apiFetch<any>(`/admin/platform/laboratories/${l.id}/impersonate`, { method: 'POST' });
+                              await startImpersonation(res.access_token);
+                              showToast(`Impersonating ${res.lab_name} (${res.as_username})`);
+                            }}
+                          >
+                            Impersonate
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {isLabs && (
+        <div>
         <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <h1 style={{ margin: 0 }}>Platform Owner — Multi-Lab Control Center</h1>
+            <h1 style={{ margin: 0 }}>2. Labs &amp; Logins — Multi-Lab Directory</h1>
             <div className="sub" style={{ marginBottom: 0 }}>
-              Create client labs after payment, monitor registered samples, lock workflow rules &amp; quotas, and control all logins &amp; roles
+              Search by Lab Code, create client labs, activate/deactivate, and control Role → Employee → Settings
             </div>
           </div>
           <button
@@ -780,6 +928,431 @@ export const AdminModule: React.FC = () => {
             </tbody>
           </table>
         </div>
+        </div>
+        )}
+
+        {activeSub === 'master-modules' && (
+          <div>
+            <h1>3. Menu &amp; Module Flags</h1>
+            <div className="sub">Toggle which modules are visible server-side for each laboratory</div>
+            <div className="panel" style={{ marginBottom: 14 }}>
+              <label style={{ maxWidth: 360 }}>
+                Select Laboratory
+                <select value={moduleLabId} onChange={(e) => setModuleLabId(e.target.value)}>
+                  {labs.map((l) => (
+                    <option key={l.id} value={String(l.id)}>{l.code} — {l.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="panel">
+              <div className="grid3" style={{ gap: 10, marginBottom: 14 }}>
+                {labModules.modules.map((m) => (
+                  <label
+                    key={m.menu}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: 12,
+                      border: '1px solid var(--border)',
+                      borderRadius: 6,
+                    }}
+                  >
+                    <span><strong>{m.label}</strong> <code>({m.menu})</code></span>
+                    <input
+                      type="checkbox"
+                      checked={m.enabled}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        const nextMods = labModules.modules.map((x) => (x.menu === m.menu ? { ...x, enabled } : x));
+                        const nextDisabled = nextMods.filter((x) => !x.enabled).map((x) => x.menu);
+                        setLabModules({ modules: nextMods, disabled_modules: nextDisabled });
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="primary"
+                onClick={async () => {
+                  await apiFetch(`/admin/platform/laboratories/${moduleLabId}/modules`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ disabled_modules: labModules.disabled_modules }),
+                  });
+                  showToast('Saved module flags for laboratory');
+                }}
+              >
+                Save Module Flags
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeSub === 'master-overrides' && (
+          <div>
+            <h1>4. Lab Settings Override &amp; Lock Engine</h1>
+            <div className="sub">Edit any lab setting remotely and lock fields (is_locked_by_master) so Lab Admins cannot override them</div>
+            <div className="panel" style={{ marginBottom: 14 }}>
+              <label style={{ maxWidth: 360 }}>
+                Select Laboratory
+                <select value={overrideLabId} onChange={(e) => setOverrideLabId(e.target.value)}>
+                  {labs.map((l) => (
+                    <option key={l.id} value={String(l.id)}>{l.code} — {l.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="panel" style={{ marginBottom: 14 }}>
+              <h3 style={{ marginTop: 0 }}>Workflow Rules (Enable + Lock by Master)</h3>
+              {overrideControls.rules.map((r, idx) => (
+                <div key={r.id} className="between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)', gap: 10 }}>
+                  <div>
+                    <strong>{r.label}</strong> <code style={{ fontSize: 11 }}>{r.rule_key}</code>
+                  </div>
+                  <div className="row" style={{ gap: 14 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 5, margin: 0 }}>
+                      <input
+                        type="checkbox"
+                        checked={r.enabled}
+                        onChange={(e) => {
+                          const next = [...overrideControls.rules];
+                          next[idx] = { ...r, enabled: e.target.checked };
+                          setOverrideControls({ ...overrideControls, rules: next });
+                        }}
+                      />
+                      Enabled
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 5, margin: 0 }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(r.is_locked_by_master)}
+                        onChange={(e) => {
+                          const next = [...overrideControls.rules];
+                          next[idx] = { ...r, is_locked_by_master: e.target.checked };
+                          setOverrideControls({ ...overrideControls, rules: next });
+                        }}
+                      />
+                      Lock from Lab Admin
+                    </label>
+                  </div>
+                </div>
+              ))}
+              <h3 style={{ marginTop: 18 }}>Numbering Prefixes (Prefix + Lock by Master)</h3>
+              {overrideControls.numbering.map((n, idx) => (
+                <div key={n.id} className="between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)', gap: 10 }}>
+                  <strong>{n.kind}</strong>
+                  <div className="row" style={{ gap: 10 }}>
+                    <input
+                      style={{ width: 120 }}
+                      value={n.prefix}
+                      onChange={(e) => {
+                        const next = [...overrideControls.numbering];
+                        next[idx] = { ...n, prefix: e.target.value };
+                        setOverrideControls({ ...overrideControls, numbering: next });
+                      }}
+                    />
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 5, margin: 0 }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(n.is_locked_by_master)}
+                        onChange={(e) => {
+                          const next = [...overrideControls.numbering];
+                          next[idx] = { ...n, is_locked_by_master: e.target.checked };
+                          setOverrideControls({ ...overrideControls, numbering: next });
+                        }}
+                      />
+                      Lock
+                    </label>
+                  </div>
+                </div>
+              ))}
+              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={async () => {
+                    await apiFetch(`/admin/platform/laboratories/${overrideLabId}/controls`, {
+                      method: 'PUT',
+                      body: JSON.stringify(overrideControls),
+                    });
+                    showToast('Saved & enforced Master Admin overrides');
+                  }}
+                >
+                  Save All Overrides &amp; Locks
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeSub === 'master-msds' && (
+          <div>
+            <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h1 style={{ margin: 0 }}>5. Global MSDS Master Catalog</h1>
+                <div className="sub" style={{ marginBottom: 0 }}>
+                  Starter tests, parameters &amp; reference ranges — push into any new or existing lab in 1 click
+                </div>
+              </div>
+              <div className="row" style={{ gap: 8 }}>
+                <select value={moduleLabId} onChange={(e) => setModuleLabId(e.target.value)} style={{ minWidth: 220 }}>
+                  {labs.map((l) => (
+                    <option key={l.id} value={String(l.id)}>{l.code} — {l.name}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={async () => {
+                    const res = await apiFetch<any>(`/admin/platform/laboratories/${moduleLabId}/clone-msds`, { method: 'POST' });
+                    showToast(`Cloned ${res.cloned_tests} starter tests into lab`);
+                  }}
+                >
+                  Clone Master to Selected Lab
+                </button>
+              </div>
+            </div>
+            <div className="panel">
+              <table>
+                <thead><tr><th>Code</th><th>Test Name</th><th>Category</th><th className="num-col">Base Price</th><th className="num-col">TAT (hrs)</th><th>Status</th></tr></thead>
+                <tbody>
+                  {msdsMaster.map((t) => (
+                    <tr key={t.id}>
+                      <td><code>{t.code}</code></td>
+                      <td><strong>{t.name}</strong></td>
+                      <td>{t.category}</td>
+                      <td className="num-col">Rs {Number(t.price).toLocaleString()}</td>
+                      <td className="num-col">{t.tat_hours}h</td>
+                      <td><span className={`tag ${t.is_active ? 'green' : 'crit'}`}>{t.is_active ? 'Active' : 'Inactive'}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {activeSub === 'master-quotas' && (
+          <div>
+            <h1>6. Billing &amp; Quotas</h1>
+            <div className="sub">Control subscription plans, expiry dates, CC/staff seat limits, and active/suspended enforcement</div>
+            <div className="panel">
+              <table>
+                <thead><tr><th>Code</th><th>Laboratory</th><th>Plan</th><th>Expiry</th><th className="num-col">CCs</th><th className="num-col">Logins</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody>
+                  {labs.map((l) => (
+                    <tr key={l.id}>
+                      <td><code><strong>{l.code}</strong></code></td>
+                      <td>{l.name}</td>
+                      <td><strong>{l.subscription_plan}</strong></td>
+                      <td>{l.subscription_expiry || 'No expiry'}</td>
+                      <td className="num-col">{l.ccs_active ?? 0} / {l.ccs_total ?? 0}</td>
+                      <td className="num-col">{l.users_active ?? 0} / {l.users_total ?? 0}</td>
+                      <td><span className={`tag ${l.status === 'active' ? 'green' : 'crit'}`}>{l.status}</span></td>
+                      <td>
+                        <div className="row" style={{ gap: 6 }}>
+                          <button type="button" className="small primary" onClick={() => openManageLab(l, 'plan')}>Edit Plan &amp; Quotas</button>
+                          <button
+                            type="button"
+                            className={`small ${l.status === 'active' ? 'danger' : 'primary'}`}
+                            onClick={async () => {
+                              const nextStatus = l.status === 'active' ? 'suspended' : 'active';
+                              await apiFetch(`/admin/platform/laboratories/${l.id}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ status: nextStatus }),
+                              });
+                              showToast(`${l.code} ${nextStatus}`);
+                              reloadLabs();
+                            }}
+                          >
+                            {l.status === 'active' ? 'Suspend' : 'Activate'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {activeSub === 'master-agents' && (
+          <div>
+            <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h1 style={{ margin: 0 }}>7. Hardware &amp; OS Agents (Windows / macOS / Linux)</h1>
+                <div className="sub" style={{ marginBottom: 0 }}>
+                  Monitor connected local print &amp; HL7/ASTM analyzer bridges across Windows (.exe), macOS (.dmg), and Linux (.AppImage)
+                </div>
+              </div>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => setNewAgentModal({ lab_id: String(labs[0]?.id || '1'), name: '', os_type: 'Windows' })}
+              >
+                + Pair New OS Agent
+              </button>
+            </div>
+            <div className="panel">
+              <table>
+                <thead><tr><th>Lab</th><th>Agent Name</th><th>OS</th><th>Hostname</th><th>Pairing Token</th><th>Printer</th><th>HL7/ASTM</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>
+                  {platformAgents.length === 0 ? (
+                    <tr><td colSpan={9} style={{ textAlign: 'center', color: 'var(--muted)' }}>No local OS agents paired yet. Click "+ Pair New OS Agent" to generate a pairing token.</td></tr>
+                  ) : (
+                    platformAgents.map((a) => (
+                      <tr key={a.id}>
+                        <td><code>{a.lab_code}</code></td>
+                        <td><strong>{a.name}</strong></td>
+                        <td><span className="tag blue">{a.os_type}</span></td>
+                        <td>{a.hostname}</td>
+                        <td><code>{a.pairing_token}</code></td>
+                        <td>{a.printer_status}</td>
+                        <td>{a.hl7_port_status}</td>
+                        <td><span className={`tag ${a.status === 'Online' ? 'green' : 'crit'}`}>{a.status}</span></td>
+                        <td>
+                          <button
+                            type="button"
+                            className="small danger"
+                            onClick={async () => {
+                              await apiFetch(`/admin/platform/agents/${a.id}`, { method: 'DELETE' });
+                              setPlatformAgents(platformAgents.filter((x) => x.id !== a.id));
+                              showToast('Agent removed');
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {activeSub === 'master-support' && (
+          <div>
+            <h1>8. Support, Impersonation &amp; Cross-Lab Audit</h1>
+            <div className="sub">Impersonate any lab UI live (audited), export lab snapshots, and review cross-lab audit events</div>
+            <div className="panel" style={{ marginBottom: 14 }}>
+              <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                <label style={{ flex: '1 1 280px', margin: 0 }}>
+                  Target Laboratory
+                  <select value={supportLabId} onChange={(e) => setSupportLabId(e.target.value)}>
+                    {labs.map((l) => (
+                      <option key={l.id} value={String(l.id)}>{l.code} — {l.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={async () => {
+                    const res = await apiFetch<any>(`/admin/platform/laboratories/${supportLabId}/impersonate`, { method: 'POST' });
+                    await startImpersonation(res.access_token);
+                    showToast(`Impersonating ${res.lab_name}`);
+                  }}
+                >
+                  Impersonate Selected Lab
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const snap = await apiFetch<any>(`/admin/platform/laboratories/${supportLabId}/snapshot`);
+                    const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `lab-${supportLabId}-snapshot.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    showToast('Downloaded lab snapshot');
+                  }}
+                >
+                  Download Lab Snapshot (JSON)
+                </button>
+              </div>
+            </div>
+            <div className="panel">
+              <h3 style={{ marginTop: 0 }}>Cross-Lab Audit Trail</h3>
+              <table>
+                <thead><tr><th>Time</th><th>Lab</th><th>User</th><th>Role</th><th>Action</th><th>Details</th></tr></thead>
+                <tbody>
+                  {platformAuditLogs.map((a) => (
+                    <tr key={a.id}>
+                      <td>{formatDateTime(a.at)}</td>
+                      <td><code>Lab #{a.lab_id || 'Platform'}</code></td>
+                      <td><strong>{a.username}</strong></td>
+                      <td>{a.role_name}</td>
+                      <td><span className="tag blue">{a.action}</span></td>
+                      <td>{a.entity} #{a.entity_id} {a.new_value ? `→ ${a.new_value}` : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {newAgentModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 440 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Pair Local OS Hardware Agent</h2>
+                <button type="button" className="small" onClick={() => setNewAgentModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await apiFetch('/admin/platform/agents', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      lab_id: Number(newAgentModal.lab_id),
+                      name: newAgentModal.name,
+                      os_type: newAgentModal.os_type,
+                    }),
+                  });
+                  const ags = await apiFetch<any[]>('/admin/platform/agents');
+                  setPlatformAgents(ags);
+                  setNewAgentModal(null);
+                  showToast('Hardware agent paired');
+                }}
+              >
+                <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 10 }}>
+                  <label>
+                    Laboratory
+                    <select value={newAgentModal.lab_id} onChange={(e) => setNewAgentModal({ ...newAgentModal, lab_id: e.target.value })}>
+                      {labs.map((l) => (
+                        <option key={l.id} value={String(l.id)}>{l.code} — {l.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Agent Name (e.g. Reception Desk 1)
+                    <input required value={newAgentModal.name} onChange={(e) => setNewAgentModal({ ...newAgentModal, name: e.target.value })} />
+                  </label>
+                  <label>
+                    Operating System
+                    <select value={newAgentModal.os_type} onChange={(e) => setNewAgentModal({ ...newAgentModal, os_type: e.target.value })}>
+                      <option value="Windows">Windows (.exe)</option>
+                      <option value="macOS">macOS (.dmg)</option>
+                      <option value="Linux">Linux (.AppImage / .deb)</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setNewAgentModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Generate Pairing Token</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* Create New Client Lab Modal */}
         {newLabModal && (

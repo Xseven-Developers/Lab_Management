@@ -52,6 +52,12 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
   const [discValue, setDiscValue] = useState('0');
   const [paidAmount, setPaidAmount] = useState('0');
   const [payMethod, setPayMethod] = useState('Cash');
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitMethod, setSplitMethod] = useState('Card');
+  const [splitAmount, setSplitAmount] = useState('0');
+  const [offlineQueue, setOfflineQueue] = useState<any[]>(() => {
+    try { return JSON.parse(localStorage.getItem('offline_reg_queue') || '[]'); } catch { return []; }
+  });
   const [saving, setSaving] = useState(false);
   const [nextMR, setNextMR] = useState('MR-Next');
   const [nextLab, setNextLab] = useState('LAB-Next');
@@ -169,8 +175,33 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
     discType === 'percent' ? (eligibleSubtotal * dv) / 100 : Math.min(dv, eligibleSubtotal);
   const discAmt = packageDiscount + extraDiscAmt;
   const total = Math.max(0, subtotal - discAmt);
-  const paid = Math.min(total, Number(paidAmount) || 0);
+  const splitExtra = splitEnabled ? (Number(splitAmount) || 0) : 0;
+  const paid = Math.min(total, (Number(paidAmount) || 0) + splitExtra);
   const balance = Math.max(0, total - paid);
+
+  const syncOfflineQueue = async () => {
+    const q: any[] = JSON.parse(localStorage.getItem('offline_reg_queue') || '[]');
+    if (q.length === 0) return;
+    const remaining: any[] = [];
+    let synced = 0;
+    for (const item of q) {
+      try {
+        await apiFetch('/registrations', { method: 'POST', body: JSON.stringify(item) });
+        synced += 1;
+      } catch {
+        remaining.push(item);
+      }
+    }
+    localStorage.setItem('offline_reg_queue', JSON.stringify(remaining));
+    setOfflineQueue(remaining);
+    if (synced > 0) showToast(`Synced ${synced} offline registration(s)`);
+  };
+
+  useEffect(() => {
+    const onOnline = () => { syncOfflineQueue(); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -183,45 +214,53 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
       return;
     }
     setSaving(true);
+    const payloadObj = {
+      existing_patient_id: existingId,
+      name,
+      father_name: fatherName || null,
+      age_years: Number(ageYears) || 30,
+      gender,
+      mobile,
+      cnic: cnic || null,
+      blood_group: bloodGroup || null,
+      address: address || null,
+      ghcc_number: ghccNumber || null,
+      photo_url: photoUrl || null,
+      passport_image_url: passportUrl || null,
+      ticket_image_url: ticketUrl || null,
+      doctor_id: doctorId ? Number(doctorId) : null,
+      panel_id: patientType === 'Panel' && panelId ? Number(panelId) : null,
+      patient_type: patientType,
+      priority,
+      collection_type: collectionType,
+      sample_collected_now: sampleCollectedNow,
+      test_ids: selectedTests.map((t) => t.id),
+      discount_type: 'amount',
+      discount_value: discAmt,
+      paid_amount: paid,
+      payment_method: splitEnabled && splitExtra > 0 ? `${payMethod}+${splitMethod}` : payMethod,
+    };
     try {
       const regId = initialEditData?.registrations?.[0]?.id;
       const endpoint = regId ? `/registrations/${regId}` : '/registrations';
       const method = regId ? 'PUT' : 'POST';
       const res = await apiFetch(endpoint, {
         method,
-        body: JSON.stringify({
-          existing_patient_id: existingId,
-          name,
-          father_name: fatherName || null,
-          age_years: Number(ageYears) || 30,
-          gender,
-          mobile,
-          cnic: cnic || null,
-          blood_group: bloodGroup || null,
-          address: address || null,
-          ghcc_number: ghccNumber || null,
-          photo_url: photoUrl || null,
-          passport_image_url: passportUrl || null,
-          ticket_image_url: ticketUrl || null,
-          doctor_id: doctorId ? Number(doctorId) : null,
-          panel_id: patientType === 'Panel' && panelId ? Number(panelId) : null,
-          patient_type: patientType,
-          priority,
-          collection_type: collectionType,
-          sample_collected_now: sampleCollectedNow,
-          test_ids: selectedTests.map((t) => t.id),
-          discount_type: 'amount',
-          discount_value: discAmt,
-          paid_amount: paid,
-          payment_method: payMethod,
-        }),
+        body: JSON.stringify(payloadObj),
       });
       onSuccess(res);
       if (submitMode === 'save_invoice' || submitMode === 'save_both') {
         setTimeout(() => window.print(), 300);
       }
     } catch (err: any) {
-      showToast(err.message);
+      if (!navigator.onLine || String(err.message || '').toLowerCase().includes('fetch')) {
+        const nextQ = [...offlineQueue, { ...payloadObj, queued_at: new Date().toISOString() }];
+        localStorage.setItem('offline_reg_queue', JSON.stringify(nextQ));
+        setOfflineQueue(nextQ);
+        showToast('Network offline — registration queued locally for auto-sync');
+      } else {
+        showToast(err.message);
+      }
     } finally {
       setSaving(false);
     }
@@ -231,6 +270,12 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
 
   return (
     <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {offlineQueue.length > 0 && (
+        <div className="between" style={{ background: '#fef3c7', border: '1px solid #f59e0b', borderRadius: 8, padding: '8px 12px', color: '#92400e', fontSize: 13 }}>
+          <span><strong>{offlineQueue.length} offline registration(s)</strong> waiting to sync.</span>
+          <button type="button" className="small primary" onClick={syncOfflineQueue}>Sync Offline Queue</button>
+        </div>
+      )}
       {/* Live Summary Strip */}
       <div
         className="between"
@@ -624,6 +669,29 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
               <option>Online</option>
               <option>Credit</option>
             </select>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, marginTop: 6 }}>
+              <input type="checkbox" checked={splitEnabled} onChange={(e) => setSplitEnabled(e.target.checked)} />
+              Split Payment (2nd Method)
+            </label>
+            {splitEnabled && (
+              <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                <select value={splitMethod} onChange={(e) => setSplitMethod(e.target.value)} style={{ flex: 1 }}>
+                  <option>Card</option>
+                  <option>Cash</option>
+                  <option>JazzCash</option>
+                  <option>Easypaisa</option>
+                  <option>Online</option>
+                </select>
+                <input
+                  type="number"
+                  min={0}
+                  value={splitAmount}
+                  onChange={(e) => setSplitAmount(e.target.value)}
+                  placeholder="2nd Amt"
+                  style={{ width: 90 }}
+                />
+              </div>
+            )}
           </div>
         </div>
       </div>

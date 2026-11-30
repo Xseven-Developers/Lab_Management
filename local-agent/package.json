@@ -1,0 +1,20 @@
+{
+  "name": "lab-local-agent",
+  "version": "1.0.0",
+  "description": "Cross-OS Local Hardware Bridge (Windows, macOS, Linux) for Silent Thermal/A4/Barcode Printing and HL7/ASTM Analyzers",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "package:win": "npm run build && echo Build Windows .exe via electron-builder --win nsis",
+    "package:mac": "npm run build && echo Build macOS .dmg via electron-builder --mac dmg",
+    "package:linux": "npm run build && echo Build Linux .AppImage/.deb via electron-builder --linux AppImage deb"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

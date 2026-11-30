@@ -205,7 +205,7 @@ export const ResultsModule: React.FC = () => {
           </div>
           <table>
             <thead>
-              <tr><th>Lab No</th><th>Patient</th><th>Priority</th><th>Test</th><th>Status</th><th>Center</th><th>Action</th></tr>
+              <tr><th>Lab No</th><th>Patient</th><th>Priority</th><th>TAT SLA</th><th>Test</th><th>Status</th><th>Center</th><th>Action</th></tr>
             </thead>
             <tbody>
               {filtered.map((x) => (
@@ -213,6 +213,11 @@ export const ResultsModule: React.FC = () => {
                   <td><strong>{x.w.lab_number}</strong></td>
                   <td>{x.w.patient_name} ({x.w.mr_number})</td>
                   <td><span className={`tag ${x.w.priority === 'Urgent' ? 'red' : 'blue'}`}>{x.w.priority}</span></td>
+                  <td>
+                    <span className={`tag ${x.w.sla_status === 'Overdue' ? 'crit' : x.w.sla_status === 'Due Soon' ? 'amber' : 'green'}`}>
+                      {x.w.sla_status || 'On Time'} ({x.w.elapsed_hours ?? 0}h/{x.w.tat_hours ?? 4}h)
+                    </span>
+                  </td>
                   <td><strong>{x.test_name}</strong> ({x.test_code})</td>
                   <td><span className="tag amber">{x.status}</span></td>
                   <td>{x.w.location_name}</td>
@@ -1095,7 +1100,18 @@ export const ResultsModule: React.FC = () => {
                             <td style={{ color: 'var(--muted)' }}>{p.unit}</td>
                             <td style={{ color: 'var(--muted)' }}>{p.normal_range_text}</td>
                             <td>
-                              {liveFlag ? <FlagBadge flag={liveFlag} /> : <span style={{ color: 'var(--muted)' }}>—</span>}
+                              <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                                {liveFlag ? <FlagBadge flag={liveFlag} /> : <span style={{ color: 'var(--muted)' }}>—</span>}
+                                {p.prev_value && (
+                                  <span
+                                    className={`tag ${p.delta_flag ? 'amber' : ''}`}
+                                    title={`Previous MR result: ${p.prev_value}`}
+                                    style={{ fontSize: 10.5 }}
+                                  >
+                                    Prev: {p.prev_value}{p.delta_pct !== null && p.delta_pct !== undefined ? ` (Δ ${p.delta_pct > 0 ? '+' : ''}${p.delta_pct}%)` : ''}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td>
                               <button

@@ -10,12 +10,24 @@ interface Props {
   children: React.ReactNode;
 }
 
+const MASTER_ADMIN_MENUS = [
+  { sub: 'master-overview', label: '1. Master Overview' },
+  { sub: 'master-labs', label: '2. Labs & Logins' },
+  { sub: 'master-modules', label: '3. Menu & Module Flags' },
+  { sub: 'master-overrides', label: '4. Lab Settings Override' },
+  { sub: 'master-msds', label: '5. Global MSDS Master' },
+  { sub: 'master-quotas', label: '6. Billing & Quotas' },
+  { sub: 'master-agents', label: '7. Hardware & OS Agents' },
+  { sub: 'master-support', label: '8. Support & Audit' },
+];
+
 export const AppShell: React.FC<Props> = ({ children }) => {
   const {
     user, viewMode, setViewMode, theme, toggleTheme,
     activeMenu, activeSub, navHistory, navigate, goBack, previewRole, setPreviewRole,
-    setSelectedRegistrationId, logout, toast
+    setSelectedRegistrationId, exitImpersonation, logout, toast
   } = useAppStore();
+  const isImpersonating = Boolean(localStorage.getItem('lab_master_token'));
   const [globalQ, setGlobalQ] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [expandedSide, setExpandedSide] = useState<string>(activeMenu);
@@ -228,10 +240,48 @@ export const AppShell: React.FC<Props> = ({ children }) => {
         </div>
       </header>
 
+      {/* Impersonation Banner */}
+      {isImpersonating && (
+        <div
+          style={{
+            background: '#1E3A8A',
+            color: '#fff',
+            padding: '6px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: 13,
+            fontWeight: 600,
+          }}
+        >
+          <span>Impersonation Mode Active — Viewing as {user.lab_name} ({user.username})</span>
+          <button
+            type="button"
+            className="small"
+            style={{ background: '#fff', color: '#1E3A8A', fontWeight: 700 }}
+            onClick={() => exitImpersonation()}
+          >
+            Exit Impersonation
+          </button>
+        </div>
+      )}
+
       {/* View 1: Navbar View (Desktop/Tablet) */}
       {viewMode === 'navbar' && !isMobile && (
         <nav className="menubar">
-          {visibleMenus.map((m) => {
+          {user.role_code === 'tadmin' && !previewRole
+            ? MASTER_ADMIN_MENUS.map((m) => (
+                <div key={m.sub} className="menubar-item">
+                  <button
+                    type="button"
+                    className={`menubar-btn ${activeSub === m.sub || (m.sub === 'master-overview' && activeSub === 'tadmin') ? 'active' : ''}`}
+                    onClick={() => navigate('admin', m.sub)}
+                  >
+                    {m.label}
+                  </button>
+                </div>
+              ))
+            : visibleMenus.map((m) => {
             const allowedSubs = m.submenus.filter((s) =>
               (effectivePerms[m.menu] || []).includes(s.key)
             );
@@ -325,7 +375,32 @@ export const AppShell: React.FC<Props> = ({ children }) => {
                 <button type="button" className="small" onClick={() => setSidebarOpen(false)}>×</button>
               </div>
             )}
-            {visibleMenus.map((m) => {
+            {user.role_code === 'tadmin' && !previewRole
+              ? MASTER_ADMIN_MENUS.map((m) => {
+                  const isActive = activeSub === m.sub || (m.sub === 'master-overview' && activeSub === 'tadmin');
+                  return (
+                    <button
+                      key={m.sub}
+                      type="button"
+                      onClick={() => {
+                        navigate('admin', m.sub);
+                        if (isMobile) setSidebarOpen(false);
+                      }}
+                      style={{
+                        width: '100%',
+                        justifyContent: 'flex-start',
+                        border: 'none',
+                        marginBottom: 4,
+                        background: isActive ? 'var(--accent)' : 'transparent',
+                        color: isActive ? '#fff' : 'var(--text)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })
+              : visibleMenus.map((m) => {
               const allowedSubs = m.submenus.filter((s) =>
                 (effectivePerms[m.menu] || []).includes(s.key)
               );

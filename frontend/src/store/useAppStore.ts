@@ -37,6 +37,8 @@ interface AppState {
   setHighlightedPatientId: (id: number | null) => void;
   setSelectedRegistrationId: (id: number | null) => void;
   loadMe: () => Promise<void>;
+  startImpersonation: (token: string) => Promise<void>;
+  exitImpersonation: () => Promise<void>;
   logout: () => void;
 }
 
@@ -138,14 +140,33 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadMe: async () => {
     const me = await apiFetch<MeResponse>('/auth/me');
     if (me.role_code === 'tadmin') {
-      set({ user: me, previewRole: null, activeMenu: 'admin', activeSub: 'tadmin', navHistory: [] });
+      set({ user: me, previewRole: null, activeMenu: 'admin', activeSub: 'master-overview', navHistory: [] });
     } else {
-      set({ user: me, previewRole: null });
+      set({ user: me, previewRole: null, activeMenu: 'dashboard', activeSub: 'overview', navHistory: [] });
+    }
+  },
+
+  startImpersonation: async (token: string) => {
+    const cur = localStorage.getItem('lab_token');
+    if (cur && !localStorage.getItem('lab_master_token')) {
+      localStorage.setItem('lab_master_token', cur);
+    }
+    localStorage.setItem('lab_token', token);
+    await get().loadMe();
+  },
+
+  exitImpersonation: async () => {
+    const master = localStorage.getItem('lab_master_token');
+    if (master) {
+      localStorage.setItem('lab_token', master);
+      localStorage.removeItem('lab_master_token');
+      await get().loadMe();
     }
   },
 
   logout: () => {
     localStorage.removeItem('lab_token');
+    localStorage.removeItem('lab_master_token');
     set({ user: null, previewRole: null, activeMenu: 'dashboard', activeSub: 'overview', navHistory: [] });
   },
 }));

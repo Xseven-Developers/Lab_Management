@@ -79,10 +79,26 @@ def get_worklist(
                 continue
 
         has_crit = False
+        max_tat = 4
         for rt in r.tests:
+            if rt.test and rt.test.tat_hours:
+                max_tat = max(max_tat, rt.test.tat_hours)
             for res in rt.results:
                 if res.flag in ("CH", "CL"):
                     has_crit = True
+
+        # Urgent priority halves the SLA window
+        sla_hours = max(1, max_tat // 2) if r.priority == "Urgent" else max_tat
+        elapsed_hrs = round((datetime.utcnow() - r.registered_at).total_seconds() / 3600.0, 1)
+        all_done = all(rt.status in ("Verified", "Approved", "Completed") for rt in r.tests) if r.tests else False
+        if all_done:
+            sla_status = "Completed"
+        elif elapsed_hrs > sla_hours:
+            sla_status = "Overdue"
+        elif elapsed_hrs >= sla_hours * 0.75:
+            sla_status = "Due Soon"
+        else:
+            sla_status = "On Time"
 
         out.append({
             "registration_id": r.id,
@@ -95,6 +111,9 @@ def get_worklist(
             "priority": r.priority,
             "location_name": r.location.name if r.location else "",
             "registered_at": r.registered_at.isoformat(),
+            "tat_hours": sla_hours,
+            "elapsed_hours": elapsed_hrs,
+            "sla_status": sla_status,
             "has_critical": has_crit,
             "tests": [
                 {
@@ -167,6 +186,31 @@ def get_registration_results(
                 "flag": res.flag if res else None,
                 "interpretation": (res.interpretation if res and res.interpretation else p.default_interpretation) or "",
                 "entered_at": res.entered_at.isoformat() if res else None,
+                **(lambda prev_row: {
+                    "prev_value": prev_row.value_text if prev_row else None,
+                    "delta_pct": (
+                        round(((float(res.value_text) - float(prev_row.value_text)) / abs(float(prev_row.value_text))) * 100.0, 1)
+                        if (res and prev_row and prev_row.value_text and res.value_text and prev_row.value_text.replace(".", "", 1).replace("-", "", 1).isdigit() and res.value_text.replace(".", "", 1).replace("-", "", 1).isdigit() and float(prev_row.value_text) != 0)
+                        else None
+                    ),
+                    "delta_flag": (
+                        abs((float(res.value_text) - float(prev_row.value_text)) / float(prev_row.value_text)) >= 0.25
+                        if (res and prev_row and prev_row.value_text and res.value_text and prev_row.value_text.replace(".", "", 1).replace("-", "", 1).isdigit() and res.value_text.replace(".", "", 1).replace("-", "", 1).isdigit() and float(prev_row.value_text) != 0)
+                        else False
+                    ),
+                })(
+                    db.query(Result)
+                    .join(RegistrationTest, Result.registration_test_id == RegistrationTest.id)
+                    .join(Registration, RegistrationTest.registration_id == Registration.id)
+                    .filter(
+                        Registration.patient_id == pat.id,
+                        Registration.id != reg.id,
+                        Result.parameter_id == p.id,
+                        Result.value_text != "",
+                    )
+                    .order_by(Result.entered_at.desc())
+                    .first()
+                ),
             })
         # If test has no parameters (e.g. Blood Group), provide a single virtual/direct entry
         if not params_out and rt.test.code == "BG":
