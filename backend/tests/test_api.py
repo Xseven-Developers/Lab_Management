@@ -453,6 +453,35 @@ def test_master_admin_8_menu_controls_and_locks(client: TestClient):
     assert snap.status_code == 200 and snap.json()["laboratory"]["id"] == 1
 
 
+def test_client_payments_doctor_portal_and_public_report(client: TestClient):
+    tadmin_token = _login(client, "techadmin", "tech123")
+    th = {"Authorization": f"Bearer {tadmin_token}"}
+
+    # 1. Record & list client lab payment
+    cp = client.post(
+        "/api/v1/admin/platform/client-payments",
+        headers=th,
+        json={"lab_id": 1, "amount": 25000, "payment_method": "Bank Transfer", "period_months": 1, "reference_no": "TXN-1001"},
+    )
+    assert cp.status_code == 200
+    cps = client.get("/api/v1/admin/platform/client-payments?lab_id=1", headers=th).json()
+    assert any(x["reference_no"] == "TXN-1001" for x in cps)
+    client.delete(f"/api/v1/admin/platform/client-payments/{cp.json()['id']}", headers=th)
+
+    # 2. Doctor Portal
+    doc_token = _login(client, "doctor", "doctor123")
+    dp = client.get("/api/v1/doctor/portal", headers={"Authorization": f"Bearer {doc_token}"})
+    assert dp.status_code == 200 and "summary" in dp.json()
+
+    # 3. Public Patient Report Portal (unauthenticated search by existing LAB number)
+    super_token = _login(client, "admin", "admin123")
+    pts = client.get("/api/v1/patients", headers={"Authorization": f"Bearer {super_token}"}).json()
+    if pts and pts[0].get("latest_lab_number"):
+        pub = client.get(f"/api/v1/public/report-status?q={pts[0]['latest_lab_number']}")
+        assert pub.status_code == 200
+        assert "overall_status" in pub.json() and "estimated_ready_at" in pub.json()
+
+
 
 
 

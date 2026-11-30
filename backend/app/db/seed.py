@@ -16,7 +16,19 @@ from app.db.models import (
 
 
 def seed_database(db: Session):
-    if db.query(Laboratory).first():
+    existing_lab = db.query(Laboratory).first()
+    if existing_lab:
+        if not db.query(User).filter(User.username == "doctor").first():
+            doc_role = db.query(Role).filter(Role.lab_id == existing_lab.id, Role.code == "doctor").first()
+            if not doc_role:
+                doc_role = Role(lab_id=existing_lab.id, name="Doctor", code="doctor", is_system=True)
+                db.add(doc_role)
+                db.flush()
+            db.add(User(lab_id=existing_lab.id, username="doctor", password_hash=hash_password("doctor123"), full_name="Dr. Imran Qureshi", role_id=doc_role.id, location_id=None, is_active=True))
+            if not db.query(RolePermission).filter(RolePermission.role_id == doc_role.id, RolePermission.submenu_key == "doctor-portal").first():
+                db.add(RolePermission(role_id=doc_role.id, menu_key="dashboard", submenu_key="overview", action="view", allowed=True))
+                db.add(RolePermission(role_id=doc_role.id, menu_key="patient", submenu_key="doctor-portal", action="view", allowed=True))
+            db.commit()
         return
 
     # 1. Laboratory
@@ -94,6 +106,10 @@ def seed_database(db: Session):
             "reports": ["templates", "online", "analytics"],
             "msds": ["tests", "normal-values", "interpretations"],
         },
+        "doctor": {
+            "dashboard": ["overview"],
+            "patient": ["doctor-portal"],
+        },
     }
     for rcode, menus in role_subs.items():
         r = roles[rcode]
@@ -120,6 +136,7 @@ def seed_database(db: Session):
         ("techadmin", "tech123", "Technical Admin", "tadmin", None),
         ("bilal", "tech123", "Bilal Ahmed", "tech", locs["MAIN"].id),
         ("sana", "patho123", "Dr. Sana Tariq", "patho", locs["MAIN"].id),
+        ("doctor", "doctor123", "Dr. Imran Qureshi", "doctor", None),
     ]
     users = {}
     for uname, pwd, fname, rcode, loc_id in users_data:

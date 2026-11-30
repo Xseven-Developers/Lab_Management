@@ -405,6 +405,20 @@ def create_registration(
     if payload.age_years < 0 or payload.age_years > 150:
         raise HTTPException(status_code=400, detail="Invalid patient age")
 
+    # Enforce Platform Master Admin monthly patient & sample quotas
+    from app.db.models import LabSetting, Sample
+    month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    max_pat_row = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == "max_patients_monthly").first()
+    if max_pat_row and max_pat_row.setting_value and max_pat_row.setting_value.isdigit() and int(max_pat_row.setting_value) > 0:
+        cur_pats = db.query(Patient).filter(Patient.lab_id == user.lab_id, Patient.deleted_at.is_(None), Patient.created_at >= month_start).count()
+        if cur_pats >= int(max_pat_row.setting_value):
+            raise HTTPException(status_code=403, detail=f"Monthly patient quota reached ({max_pat_row.setting_value}). Contact Platform Owner.")
+    max_smp_row = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == "max_samples_monthly").first()
+    if max_smp_row and max_smp_row.setting_value and max_smp_row.setting_value.isdigit() and int(max_smp_row.setting_value) > 0:
+        cur_smps = db.query(Sample).filter(Sample.lab_id == user.lab_id, Sample.collected_at >= month_start).count()
+        if cur_smps >= int(max_smp_row.setting_value):
+            raise HTTPException(status_code=403, detail=f"Monthly sample quota reached ({max_smp_row.setting_value}). Contact Platform Owner.")
+
     loc_id = resolve_location_scope(user, payload.location_id)
     if not loc_id:
         # Default to user's lab main location
@@ -836,3 +850,86 @@ def delete_doctor(doctor_id: int, user: User = Depends(get_current_user), db: Se
     write_audit(db, user, "DELETE_DOCTOR", "doctor", doc.name)
     db.commit()
     return {"deleted": True}
+
+
+@router.get("/doctor/portal")
+def get_doctor_portal(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.db.models import LabSetting, DoctorProfitLedger, Sample
+    # Check lab-level doctor visibility settings (controlled by Lab Admin / Master Admin)
+    settings_map = {
+        s.setting_key: s.setting_value
+        for s in db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id).all()
+    }
+    show_profit = settings_map.get("doctor_show_profit", "true").lower() == "true"
+    show_payments = settings_map.get("doctor_show_payments", "true").lower() == "true"
+    show_samples = settings_map.get("doctor_show_samples", "true").lower() == "true"
+
+    # Match Doctor record by full_name or username, or show all lab doctors if super/tadmin previewing
+    doc = (
+        db.query(Doctor)
+        .filter(Doctor.lab_id == user.lab_id)
+        .filter((Doctor.name.ilike(f"%{user.full_name}%")) | (Doctor.name.ilike(f"%{user.username}%")))
+        .first()
+    )
+    if not doc and user.role and user.role.code in ("super", "tadmin"):
+        doc = db.query(Doctor).filter(Doctor.lab_id == user.lab_id).first()
+
+    reg_q = db.query(Registration).filter(Registration.lab_id == user.lab_id)
+    if doc:
+        reg_q = reg_q.filter(Registration.doctor_id == doc.id)
+    elif user.role and user.role.code == "doctor":
+        reg_q = reg_q.filter(Registration.id == -1)
+
+    regs = reg_q.order_by(Registration.registered_at.desc()).limit(100).all()
+    samples_list = []
+    if show_samples:
+        for r in regs:
+            pat = r.patient
+            smps = db.query(Sample).filter(Sample.registration_id == r.id).all()
+            inv = db.query(Invoice).filter(Invoice.registration_id == r.id).first()
+            samples_list.append({
+                "registration_id": r.id,
+                "lab_number": r.lab_number,
+                "patient_name": pat.name if pat else "",
+                "mr_number": pat.mr_number if pat else "",
+                "registered_at": r.registered_at.isoformat(),
+                "tests": ", ".join(rt.test.code for rt in r.tests if rt.test),
+                "sample_status": smps[0].status if smps else "Pending",
+                "result_status": r.status,
+                "total_amount": float(inv.net_amount) if (inv and show_payments) else None,
+                "paid_amount": float(inv.paid_amount) if (inv and show_payments) else None,
+                "balance": float(inv.balance) if (inv and show_payments) else None,
+            })
+
+    profit_rows = []
+    total_earned = 0.0
+    total_paid = 0.0
+    if show_profit and doc:
+        ledgers = db.query(DoctorProfitLedger).filter(DoctorProfitLedger.lab_id == user.lab_id, DoctorProfitLedger.doctor_id == doc.id).order_by(DoctorProfitLedger.created_at.desc()).all()
+        for lg in ledgers:
+            amt = float(lg.profit_amount)
+            total_earned += amt
+            if lg.status == "Paid":
+                total_paid += amt
+            profit_rows.append({
+                "id": lg.id,
+                "registration_id": lg.registration_id,
+                "gross_amount": float(lg.gross_amount),
+                "share_pct": float(lg.share_pct),
+                "profit_amount": amt,
+                "status": lg.status,
+                "created_at": lg.created_at.isoformat(),
+            })
+
+    return {
+        "doctor": {"id": doc.id, "name": doc.name, "specialization": doc.specialization, "share_pct": float(doc.share_pct)} if doc else None,
+        "visibility": {"show_profit": show_profit, "show_payments": show_payments, "show_samples": show_samples},
+        "summary": {
+            "total_referrals": len(regs),
+            "total_earned": total_earned if show_profit else None,
+            "total_paid": total_paid if (show_profit and show_payments) else None,
+            "remaining_balance": max(0.0, total_earned - total_paid) if (show_profit and show_payments) else None,
+        },
+        "samples": samples_list,
+        "profit_ledger": profit_rows,
+    }

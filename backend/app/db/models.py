@@ -869,6 +869,9 @@ class WorkflowRule(Base):
     label = Column(String(200), nullable=False)
     enabled = Column(Boolean, default=False, nullable=False)
     is_locked_by_master = Column(Boolean, default=False, nullable=False)
+    scope_type = Column(String(30), default="lab", nullable=False)  # lab | role | cc | payment
+    role_id = Column(Integer, ForeignKey("roles.id"), nullable=True)
+    location_id = Column(Integer, ForeignKey("locations.id"), nullable=True)
     __table_args__ = (UniqueConstraint("lab_id", "rule_key", name="uq_workflow_rule"),)
 
 
@@ -923,3 +926,16 @@ class HardwareAgent(Base):
     status = Column(String(30), nullable=False, default="Offline")  # Online | Offline
     last_heartbeat_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ClientLabPayment(Base):
+    __tablename__ = "client_lab_payments"
+    id = Column(Integer, primary_key=True)
+    lab_id = Column(Integer, ForeignKey("laboratories.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount = Column(Numeric(12, 2), nullable=False)
+    payment_method = Column(String(40), nullable=False, default="Bank Transfer")
+    reference_no = Column(String(80), nullable=True)
+    period_months = Column(Integer, nullable=False, default=1)
+    notes = Column(Text, nullable=True)
+    paid_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)

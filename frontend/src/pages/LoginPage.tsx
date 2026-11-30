@@ -1,13 +1,18 @@
 import React, { useState } from 'react';
-import { apiFetch } from '../api/client';
+import { apiFetch, getApiBase } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 
 export const LoginPage: React.FC = () => {
   const { loadMe, showToast } = useAppStore();
+  const [mode, setMode] = useState<'login' | 'patient-portal'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [portalQuery, setPortalQuery] = useState('');
+  const [portalResult, setPortalResult] = useState<any>(null);
+  const [portalError, setPortalError] = useState('');
+  const [portalLoading, setPortalLoading] = useState(false);
   const [apiUrl, setApiUrl] = useState(() => localStorage.getItem('lab_api_url') || '');
   const isHostedWithoutApi =
     !import.meta.env.VITE_API_URL &&
@@ -52,14 +57,135 @@ export const LoginPage: React.FC = () => {
         padding: 16,
       }}
     >
-      <div className="panel" style={{ width: '100%', maxWidth: 420, padding: 28 }}>
-        <div style={{ textAlign: 'center', marginBottom: 22 }}>
+      <div className="panel" style={{ width: '100%', maxWidth: mode === 'patient-portal' ? 560 : 420, padding: 28 }}>
+        <div style={{ textAlign: 'center', marginBottom: 18 }}>
           <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--accent)' }}>Lab Software</div>
           <div style={{ fontSize: 13, color: 'var(--muted)' }}>
             Medical Laboratory Management System
           </div>
         </div>
 
+        <div className="seg" style={{ width: '100%', marginBottom: 18 }}>
+          <button
+            type="button"
+            className={mode === 'login' ? 'active' : ''}
+            style={{ flex: 1, justifyContent: 'center' }}
+            onClick={() => setMode('login')}
+          >
+            Staff / Admin Login
+          </button>
+          <button
+            type="button"
+            className={mode === 'patient-portal' ? 'active' : ''}
+            style={{ flex: 1, justifyContent: 'center' }}
+            onClick={() => setMode('patient-portal')}
+          >
+            Patient Report Portal
+          </button>
+        </div>
+
+        {mode === 'patient-portal' ? (
+          <div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!portalQuery.trim()) return;
+                setPortalError('');
+                setPortalResult(null);
+                setPortalLoading(true);
+                try {
+                  const res = await apiFetch<any>(`/public/report-status?q=${encodeURIComponent(portalQuery.trim())}`);
+                  setPortalResult(res);
+                } catch (err: any) {
+                  setPortalError(err.message || 'No report found');
+                } finally {
+                  setPortalLoading(false);
+                }
+              }}
+              style={{ display: 'flex', gap: 8, marginBottom: 14 }}
+            >
+              <input
+                type="text"
+                value={portalQuery}
+                onChange={(e) => setPortalQuery(e.target.value)}
+                placeholder="Enter Lab No, Report No, or MR No..."
+                style={{ flex: 1 }}
+                autoFocus
+              />
+              <button type="submit" className="primary" disabled={portalLoading}>
+                {portalLoading ? 'Checking...' : 'Check Status'}
+              </button>
+            </form>
+
+            {portalError && (
+              <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '8px 10px', borderRadius: 6, fontSize: 12.5 }}>
+                {portalError}
+              </div>
+            )}
+
+            {portalResult && (
+              <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
+                <div className="between" style={{ marginBottom: 10 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 16 }}>{portalResult.patient_name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      Lab No: <code>{portalResult.lab_number}</code> · MR: <code>{portalResult.mr_number}</code>
+                      {portalResult.report_number && <> · Report: <code>{portalResult.report_number}</code></>}
+                    </div>
+                  </div>
+                  <span className={`tag ${portalResult.overall_status === 'Ready' ? 'green' : 'amber'}`}>
+                    {portalResult.overall_status}
+                  </span>
+                </div>
+
+                <div style={{ fontSize: 12.5, marginBottom: 10, padding: '8px 10px', background: 'var(--surface2)', borderRadius: 6 }}>
+                  <div><strong>Registered:</strong> {new Date(portalResult.registered_at).toLocaleString()}</div>
+                  <div><strong>Approximate Ready Time (TAT {portalResult.tat_hours}h):</strong> {new Date(portalResult.estimated_ready_at).toLocaleString()}</div>
+                </div>
+
+                <div style={{ marginBottom: 10 }}>
+                  <strong style={{ fontSize: 12 }}>Tests Included:</strong>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    {(portalResult.tests || []).map((t: any, i: number) => (
+                      <span key={i} className="tag blue">{t.test_code}: {t.status}</span>
+                    ))}
+                  </div>
+                </div>
+
+                {portalResult.payment_pending ? (
+                  <div style={{ background: '#fef3c7', border: '1px solid #f59e0b', color: '#92400e', padding: '10px 12px', borderRadius: 6, fontSize: 13 }}>
+                    <strong>Payment Pending:</strong> Balance of <strong>Rs {Number(portalResult.balance).toLocaleString()}</strong> (Total Rs {Number(portalResult.total_amount).toLocaleString()}, Paid Rs {Number(portalResult.paid_amount).toLocaleString()}) must be cleared at the lab counter before downloading the report.
+                  </div>
+                ) : portalResult.can_download ? (
+                  <a
+                    href={`${getApiBase()}/public/reports/${portalResult.report_id}/pdf?code=${encodeURIComponent(portalResult.lab_number)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="primary"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: 6,
+                      background: 'var(--accent)',
+                      color: '#fff',
+                      textDecoration: 'none',
+                      fontWeight: 600,
+                    }}
+                  >
+                    Download Final Report (PDF)
+                  </a>
+                ) : (
+                  <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                    Payment is cleared. Your report is currently at stage: <strong>{portalResult.overall_status}</strong>.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
         <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
             <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
@@ -111,6 +237,7 @@ export const LoginPage: React.FC = () => {
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
+        )}
       </div>
     </div>
   );

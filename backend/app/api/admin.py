@@ -11,7 +11,7 @@ from app.db.models import (
     User, Role, RolePermission, Location, WorkflowRule, NumberingSetting,
     PrintTemplate, RegistrationFieldSetting, AuditLog, Laboratory, WhatsAppTemplate,
     LabSetting, Patient, Registration, Sample, Payment, HardwareAgent,
-    CriticalResult, Test, Parameter, TestParameter, ReferenceRange, TestCategory
+    CriticalResult, Test, Parameter, TestParameter, ReferenceRange, TestCategory, ClientLabPayment
 )
 from app.core.security import get_current_user, hash_password, create_access_token
 from app.core.permissions import MENU_CATALOG
@@ -250,7 +250,16 @@ def update_role_permissions(
 @router.get("/workflow-rules")
 def get_workflow_rules(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return [
-        {"id": r.id, "rule_key": r.rule_key, "label": r.label, "enabled": r.enabled, "is_locked_by_master": bool(r.is_locked_by_master)}
+        {
+            "id": r.id,
+            "rule_key": r.rule_key,
+            "label": r.label,
+            "enabled": r.enabled,
+            "is_locked_by_master": bool(r.is_locked_by_master),
+            "scope_type": r.scope_type or "lab",
+            "role_id": r.role_id,
+            "location_id": r.location_id,
+        }
         for r in db.query(WorkflowRule).filter(WorkflowRule.lab_id == user.lab_id).all()
     ]
 
@@ -272,6 +281,9 @@ class WorkflowRuleCreate(BaseModel):
     rule_key: str
     label: str
     enabled: bool = True
+    scope_type: str = "lab"
+    role_id: Optional[int] = None
+    location_id: Optional[int] = None
 
 
 @router.post("/workflow-rules")
@@ -281,12 +293,20 @@ def create_workflow_rule(payload: WorkflowRuleCreate, user: User = Depends(get_c
     key = payload.rule_key.strip().lower().replace(" ", "_")
     if db.query(WorkflowRule).filter(WorkflowRule.lab_id == user.lab_id, WorkflowRule.rule_key == key).first():
         raise HTTPException(status_code=400, detail="Rule key already exists")
-    r = WorkflowRule(lab_id=user.lab_id, rule_key=key, label=payload.label.strip(), enabled=payload.enabled)
+    r = WorkflowRule(
+        lab_id=user.lab_id,
+        rule_key=key,
+        label=payload.label.strip(),
+        enabled=payload.enabled,
+        scope_type=payload.scope_type or "lab",
+        role_id=payload.role_id,
+        location_id=payload.location_id,
+    )
     db.add(r)
-    write_audit(db, user, "CREATE_WORKFLOW_RULE", "workflow_rule", key, new_value=payload.label)
+    write_audit(db, user, "CREATE_WORKFLOW_RULE", "workflow_rule", key, new_value=f"{payload.scope_type}: {payload.label}")
     db.commit()
     db.refresh(r)
-    return {"id": r.id, "rule_key": r.rule_key, "label": r.label, "enabled": r.enabled}
+    return {"id": r.id, "rule_key": r.rule_key, "label": r.label, "enabled": r.enabled, "scope_type": r.scope_type, "role_id": r.role_id, "location_id": r.location_id}
 
 
 DEFAULT_WA_TEMPLATES = [
@@ -614,6 +634,8 @@ class PlatformLabCreateIn(BaseModel):
     admin_password: str
     max_collection_centers: str = "10"
     max_employees: str = "25"
+    max_patients_monthly: str = "0"
+    max_samples_monthly: str = "0"
 
 
 @router.post("/platform/laboratories")
@@ -711,8 +733,13 @@ def create_platform_lab(payload: PlatformLabCreateIn, user: User = Depends(requi
     for sk, sv in [
         ("max_collection_centers", payload.max_collection_centers),
         ("max_employees", payload.max_employees),
+        ("max_patients_monthly", payload.max_patients_monthly),
+        ("max_samples_monthly", payload.max_samples_monthly),
         ("max_discount_pct", "50"),
         ("allow_bulk_import", "true"),
+        ("doctor_show_profit", "true"),
+        ("doctor_show_payments", "true"),
+        ("doctor_show_samples", "true"),
     ]:
         db.add(LabSetting(lab_id=lab.id, setting_key=sk, setting_value=sv, is_locked=True))
 
@@ -773,7 +800,19 @@ def get_platform_lab_controls(lab_id: int, user: User = Depends(require_tadmin),
     numbering = db.query(NumberingSetting).filter(NumberingSetting.lab_id == lab_id).all()
     reg_fields = db.query(RegistrationFieldSetting).filter(RegistrationFieldSetting.lab_id == lab_id).order_by(RegistrationFieldSetting.sort_order.asc()).all()
     return {
-        "rules": [{"id": r.id, "rule_key": r.rule_key, "label": r.label, "enabled": r.enabled, "is_locked_by_master": bool(r.is_locked_by_master)} for r in rules],
+        "rules": [
+            {
+                "id": r.id,
+                "rule_key": r.rule_key,
+                "label": r.label,
+                "enabled": r.enabled,
+                "is_locked_by_master": bool(r.is_locked_by_master),
+                "scope_type": r.scope_type or "lab",
+                "role_id": r.role_id,
+                "location_id": r.location_id,
+            }
+            for r in rules
+        ],
         "settings": [{"id": s.id, "setting_key": s.setting_key, "setting_value": s.setting_value, "is_locked": s.is_locked} for s in settings_rows],
         "numbering": [{"id": n.id, "kind": n.kind, "prefix": n.prefix, "frequency": n.frequency, "next_value": n.next_value, "is_locked_by_master": bool(n.is_locked_by_master)} for n in numbering],
         "reg_fields": [{"id": f.id, "field_key": f.field_key, "label": f.label, "visibility": f.visibility, "is_locked_by_master": bool(f.is_locked_by_master)} for f in reg_fields],
@@ -1264,3 +1303,94 @@ def export_lab_snapshot(lab_id: int, user: User = Depends(require_tadmin), db: S
         "counts": {"patients": patients, "registrations": regs, "tests": tests},
         "users": users,
     }
+
+
+@router.post("/platform/laboratories/{lab_id}/workflow-rules")
+def create_platform_lab_workflow_rule(lab_id: int, payload: WorkflowRuleCreate, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    key = payload.rule_key.strip().lower().replace(" ", "_")
+    if db.query(WorkflowRule).filter(WorkflowRule.lab_id == lab_id, WorkflowRule.rule_key == key).first():
+        raise HTTPException(status_code=400, detail="Rule key already exists in this lab")
+    r = WorkflowRule(
+        lab_id=lab_id,
+        rule_key=key,
+        label=payload.label.strip(),
+        enabled=payload.enabled,
+        is_locked_by_master=True,
+        scope_type=payload.scope_type or "lab",
+        role_id=payload.role_id,
+        location_id=payload.location_id,
+    )
+    db.add(r)
+    write_audit(db, user, "PLATFORM_CREATE_WORKFLOW_RULE", "workflow_rule", key, new_value=f"lab={lab_id}, scope={r.scope_type}")
+    db.commit()
+    db.refresh(r)
+    return {"id": r.id, "rule_key": r.rule_key, "label": r.label, "enabled": r.enabled, "scope_type": r.scope_type, "role_id": r.role_id, "location_id": r.location_id}
+
+
+@router.get("/platform/client-payments")
+def list_client_lab_payments(lab_id: Optional[int] = Query(None), user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    q = db.query(ClientLabPayment)
+    if lab_id:
+        q = q.filter(ClientLabPayment.lab_id == lab_id)
+    labs = {l.id: l for l in db.query(Laboratory).all()}
+    return [
+        {
+            "id": p.id,
+            "lab_id": p.lab_id,
+            "lab_code": labs[p.lab_id].code if p.lab_id in labs else "",
+            "lab_name": labs[p.lab_id].name if p.lab_id in labs else "",
+            "amount": float(p.amount),
+            "payment_method": p.payment_method,
+            "reference_no": p.reference_no or "",
+            "period_months": p.period_months,
+            "notes": p.notes or "",
+            "paid_at": p.paid_at.isoformat(),
+        }
+        for p in q.order_by(ClientLabPayment.paid_at.desc()).all()
+    ]
+
+
+class ClientPaymentCreateIn(BaseModel):
+    lab_id: int
+    amount: float
+    payment_method: str = "Bank Transfer"
+    reference_no: Optional[str] = None
+    period_months: int = 1
+    notes: Optional[str] = None
+    extend_subscription: bool = True
+
+
+@router.post("/platform/client-payments")
+def create_client_lab_payment(payload: ClientPaymentCreateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    lab = db.query(Laboratory).filter(Laboratory.id == payload.lab_id).first()
+    if not lab:
+        raise HTTPException(status_code=404, detail="Laboratory not found")
+    p = ClientLabPayment(
+        lab_id=lab.id,
+        amount=payload.amount,
+        payment_method=payload.payment_method,
+        reference_no=payload.reference_no,
+        period_months=max(1, payload.period_months),
+        notes=payload.notes,
+        recorded_by=user.id,
+    )
+    db.add(p)
+    if payload.extend_subscription:
+        base_dt = lab.subscription_expiry if (lab.subscription_expiry and lab.subscription_expiry > date.today()) else date.today()
+        lab.subscription_expiry = base_dt + timedelta(days=30 * max(1, payload.period_months))
+        lab.status = "active"
+    write_audit(db, user, "RECORD_CLIENT_PAYMENT", "laboratory", lab.code, new_value=f"Rs {payload.amount} ({payload.period_months}m)")
+    db.commit()
+    db.refresh(p)
+    return {"id": p.id, "lab_id": lab.id, "new_expiry": lab.subscription_expiry.isoformat() if lab.subscription_expiry else None}
+
+
+@router.delete("/platform/client-payments/{payment_id}")
+def delete_client_lab_payment(payment_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    p = db.query(ClientLabPayment).filter(ClientLabPayment.id == payment_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Client payment not found")
+    db.delete(p)
+    write_audit(db, user, "DELETE_CLIENT_PAYMENT", "client_lab_payment", str(payment_id))
+    db.commit()
+    return {"deleted": True}

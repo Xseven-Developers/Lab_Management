@@ -50,6 +50,9 @@ def on_startup():
             "ALTER TABLE numbering_settings ADD COLUMN is_locked_by_master BOOLEAN DEFAULT 0",
             "ALTER TABLE registration_field_settings ADD COLUMN is_locked_by_master BOOLEAN DEFAULT 0",
             "ALTER TABLE workflow_rules ADD COLUMN is_locked_by_master BOOLEAN DEFAULT 0",
+            "ALTER TABLE workflow_rules ADD COLUMN scope_type VARCHAR(30) DEFAULT 'lab'",
+            "ALTER TABLE workflow_rules ADD COLUMN role_id INTEGER",
+            "ALTER TABLE workflow_rules ADD COLUMN location_id INTEGER",
         ):
             try:
                 conn.execute(text(stmt))

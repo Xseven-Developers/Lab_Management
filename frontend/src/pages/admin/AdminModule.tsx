@@ -77,6 +77,11 @@ export const AdminModule: React.FC = () => {
   const [newAgentModal, setNewAgentModal] = useState<{ lab_id: string; name: string; os_type: string } | null>(null);
   const [supportLabId, setSupportLabId] = useState<string>('');
   const [platformAuditLogs, setPlatformAuditLogs] = useState<any[]>([]);
+  const [clientPayments, setClientPayments] = useState<any[]>([]);
+  const [newClientPayment, setNewClientPayment] = useState<{ lab_id: string; amount: string; payment_method: string; reference_no: string; period_months: string; notes: string } | null>(null);
+  const [overrideUsersData, setOverrideUsersData] = useState<{ users: any[]; locations: any[] }>({ users: [], locations: [] });
+  const [overrideRolesData, setOverrideRolesData] = useState<{ roles: any[] }>({ roles: [] });
+  const [newScopedRuleModal, setNewScopedRuleModal] = useState<{ rule_key: string; label: string; scope_type: string; role_id: string; location_id: string } | null>(null);
 
   const loadCentersAndUsers = () => {
     apiFetch<any[]>('/admin/locations').then(setLocations);
@@ -122,6 +127,9 @@ export const AdminModule: React.FC = () => {
       if (activeSub === 'master-agents') {
         apiFetch<any[]>('/admin/platform/agents').then(setPlatformAgents).catch(() => {});
       }
+      if (activeSub === 'master-quotas') {
+        apiFetch<any[]>('/admin/platform/client-payments').then(setClientPayments).catch(() => {});
+      }
       if (activeSub === 'master-support') {
         apiFetch<any[]>('/admin/platform/audit-logs').then(setPlatformAuditLogs).catch(() => {});
       }
@@ -137,6 +145,8 @@ export const AdminModule: React.FC = () => {
   useEffect(() => {
     if (activeSub === 'master-overrides' && overrideLabId) {
       apiFetch<any>(`/admin/platform/laboratories/${overrideLabId}/controls`).then(setOverrideControls).catch(() => {});
+      apiFetch<any>(`/admin/platform/laboratories/${overrideLabId}/users`).then(setOverrideUsersData).catch(() => {});
+      apiFetch<any>(`/admin/platform/laboratories/${overrideLabId}/roles`).then(setOverrideRolesData).catch(() => {});
     }
   }, [activeSub, overrideLabId]);
 
@@ -1005,11 +1015,21 @@ export const AdminModule: React.FC = () => {
               </label>
             </div>
             <div className="panel" style={{ marginBottom: 14 }}>
-              <h3 style={{ marginTop: 0 }}>Workflow Rules (Enable + Lock by Master)</h3>
+              <div className="between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+                <h3 style={{ margin: 0 }}>Workflow Rules (Lab / Role / CC / Payment Scoped + Lock by Master)</h3>
+                <button
+                  type="button"
+                  className="small primary"
+                  onClick={() => setNewScopedRuleModal({ rule_key: '', label: '', scope_type: 'role', role_id: String(overrideRolesData.roles?.[0]?.id || ''), location_id: String(overrideUsersData.locations?.[0]?.id || '') })}
+                >
+                  + Add Scoped Rule (Role / CC / Payment)
+                </button>
+              </div>
               {overrideControls.rules.map((r, idx) => (
                 <div key={r.id} className="between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)', gap: 10 }}>
                   <div>
                     <strong>{r.label}</strong> <code style={{ fontSize: 11 }}>{r.rule_key}</code>
+                    <span className="tag blue" style={{ marginLeft: 6, fontSize: 10.5 }}>{(r.scope_type || 'lab').toUpperCase()}</span>
                   </div>
                   <div className="row" style={{ gap: 14 }}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: 5, margin: 0 }}>
@@ -1039,6 +1059,22 @@ export const AdminModule: React.FC = () => {
                   </div>
                 </div>
               ))}
+              <h3 style={{ marginTop: 18 }}>Quotas (Patients / Samples / CCs / Staff) &amp; Doctor Portal Controls</h3>
+              <div className="grid3" style={{ gap: 10, marginBottom: 12 }}>
+                {overrideControls.settings.map((s, idx) => (
+                  <label key={s.setting_key} style={{ margin: 0 }}>
+                    {s.setting_key}
+                    <input
+                      value={s.setting_value || ''}
+                      onChange={(e) => {
+                        const next = [...overrideControls.settings];
+                        next[idx] = { ...s, setting_value: e.target.value };
+                        setOverrideControls({ ...overrideControls, settings: next });
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
               <h3 style={{ marginTop: 18 }}>Numbering Prefixes (Prefix + Lock by Master)</h3>
               {overrideControls.numbering.map((n, idx) => (
                 <div key={n.id} className="between" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)', gap: 10 }}>
@@ -1136,11 +1172,34 @@ export const AdminModule: React.FC = () => {
 
         {activeSub === 'master-quotas' && (
           <div>
-            <h1>6. Billing &amp; Quotas</h1>
-            <div className="sub">Control subscription plans, expiry dates, CC/staff seat limits, and active/suspended enforcement</div>
-            <div className="panel">
+            <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h1 style={{ margin: 0 }}>6. Billing, Client Payments &amp; Quotas</h1>
+                <div className="sub" style={{ marginBottom: 0 }}>
+                  Record client lab payments, extend subscriptions, and enforce Patient, Sample, CC &amp; Staff limits
+                </div>
+              </div>
+              <button
+                type="button"
+                className="primary"
+                onClick={() =>
+                  setNewClientPayment({
+                    lab_id: String(labs[0]?.id || '1'),
+                    amount: '25000',
+                    payment_method: 'Bank Transfer',
+                    reference_no: '',
+                    period_months: '1',
+                    notes: '',
+                  })
+                }
+              >
+                + Record Client Payment
+              </button>
+            </div>
+            <div className="panel" style={{ marginBottom: 14 }}>
+              <h3 style={{ marginTop: 0 }}>Client Laboratories &amp; Quotas</h3>
               <table>
-                <thead><tr><th>Code</th><th>Laboratory</th><th>Plan</th><th>Expiry</th><th className="num-col">CCs</th><th className="num-col">Logins</th><th>Status</th><th>Actions</th></tr></thead>
+                <thead><tr><th>Code</th><th>Laboratory</th><th>Plan</th><th>Expiry</th><th className="num-col">Patients / Samples</th><th className="num-col">CCs</th><th className="num-col">Logins</th><th>Status</th><th>Actions</th></tr></thead>
                 <tbody>
                   {labs.map((l) => (
                     <tr key={l.id}>
@@ -1148,12 +1207,29 @@ export const AdminModule: React.FC = () => {
                       <td>{l.name}</td>
                       <td><strong>{l.subscription_plan}</strong></td>
                       <td>{l.subscription_expiry || 'No expiry'}</td>
+                      <td className="num-col">{l.patients_total ?? 0} / {l.samples_total ?? 0}</td>
                       <td className="num-col">{l.ccs_active ?? 0} / {l.ccs_total ?? 0}</td>
                       <td className="num-col">{l.users_active ?? 0} / {l.users_total ?? 0}</td>
                       <td><span className={`tag ${l.status === 'active' ? 'green' : 'crit'}`}>{l.status}</span></td>
                       <td>
                         <div className="row" style={{ gap: 6 }}>
-                          <button type="button" className="small primary" onClick={() => openManageLab(l, 'plan')}>Edit Plan &amp; Quotas</button>
+                          <button type="button" className="small primary" onClick={() => openManageLab(l, 'plan')}>Edit Quotas</button>
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() =>
+                              setNewClientPayment({
+                                lab_id: String(l.id),
+                                amount: '25000',
+                                payment_method: 'Bank Transfer',
+                                reference_no: '',
+                                period_months: '1',
+                                notes: '',
+                              })
+                            }
+                          >
+                            + Pay
+                          </button>
                           <button
                             type="button"
                             className={`small ${l.status === 'active' ? 'danger' : 'primary'}`}
@@ -1173,6 +1249,42 @@ export const AdminModule: React.FC = () => {
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="panel">
+              <h3 style={{ marginTop: 0 }}>Client Lab Payments Ledger ({clientPayments.length})</h3>
+              <table>
+                <thead><tr><th>Date</th><th>Lab</th><th className="num-col">Amount</th><th>Method</th><th>Ref No</th><th>Period</th><th>Notes</th><th>Action</th></tr></thead>
+                <tbody>
+                  {clientPayments.length === 0 ? (
+                    <tr><td colSpan={8} style={{ textAlign: 'center', color: 'var(--muted)' }}>No client lab payments recorded yet.</td></tr>
+                  ) : (
+                    clientPayments.map((cp) => (
+                      <tr key={cp.id}>
+                        <td>{formatDateTime(cp.paid_at)}</td>
+                        <td><code>{cp.lab_code}</code> — {cp.lab_name}</td>
+                        <td className="num-col"><strong>Rs {Number(cp.amount).toLocaleString()}</strong></td>
+                        <td>{cp.payment_method}</td>
+                        <td>{cp.reference_no || '—'}</td>
+                        <td>{cp.period_months} mo</td>
+                        <td>{cp.notes || '—'}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="small danger"
+                            onClick={async () => {
+                              await apiFetch(`/admin/platform/client-payments/${cp.id}`, { method: 'DELETE' });
+                              setClientPayments(clientPayments.filter((x) => x.id !== cp.id));
+                              showToast('Payment deleted');
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1354,6 +1466,158 @@ export const AdminModule: React.FC = () => {
           </div>
         )}
 
+        {newClientPayment && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 460 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Record Client Lab Payment</h2>
+                <button type="button" className="small" onClick={() => setNewClientPayment(null)}>✕ Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await apiFetch('/admin/platform/client-payments', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      lab_id: Number(newClientPayment.lab_id),
+                      amount: Number(newClientPayment.amount),
+                      payment_method: newClientPayment.payment_method,
+                      reference_no: newClientPayment.reference_no || null,
+                      period_months: Number(newClientPayment.period_months) || 1,
+                      notes: newClientPayment.notes || null,
+                      extend_subscription: true,
+                    }),
+                  });
+                  const [cps, ls] = await Promise.all([
+                    apiFetch<any[]>('/admin/platform/client-payments'),
+                    apiFetch<any[]>('/admin/platform/laboratories'),
+                  ]);
+                  setClientPayments(cps);
+                  setLabs(ls);
+                  setNewClientPayment(null);
+                  showToast('Client lab payment recorded & subscription extended');
+                }}
+              >
+                <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <label style={{ gridColumn: '1 / -1' }}>
+                    Client Laboratory
+                    <select value={newClientPayment.lab_id} onChange={(e) => setNewClientPayment({ ...newClientPayment, lab_id: e.target.value })}>
+                      {labs.map((l) => (
+                        <option key={l.id} value={String(l.id)}>{l.code} — {l.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Amount (Rs) *
+                    <input type="number" min={1} required value={newClientPayment.amount} onChange={(e) => setNewClientPayment({ ...newClientPayment, amount: e.target.value })} />
+                  </label>
+                  <label>
+                    Period (Months)
+                    <input type="number" min={1} required value={newClientPayment.period_months} onChange={(e) => setNewClientPayment({ ...newClientPayment, period_months: e.target.value })} />
+                  </label>
+                  <label>
+                    Payment Method
+                    <select value={newClientPayment.payment_method} onChange={(e) => setNewClientPayment({ ...newClientPayment, payment_method: e.target.value })}>
+                      <option>Bank Transfer</option>
+                      <option>Cash</option>
+                      <option>Card</option>
+                      <option>JazzCash</option>
+                      <option>Easypaisa</option>
+                    </select>
+                  </label>
+                  <label>
+                    Reference / Receipt No
+                    <input value={newClientPayment.reference_no} onChange={(e) => setNewClientPayment({ ...newClientPayment, reference_no: e.target.value })} />
+                  </label>
+                  <label style={{ gridColumn: '1 / -1' }}>
+                    Notes
+                    <input value={newClientPayment.notes} onChange={(e) => setNewClientPayment({ ...newClientPayment, notes: e.target.value })} />
+                  </label>
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setNewClientPayment(null)}>Cancel</button>
+                  <button type="submit" className="primary">Save Payment &amp; Extend</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {newScopedRuleModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 480 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Add Scoped Workflow Rule</h2>
+                <button type="button" className="small" onClick={() => setNewScopedRuleModal(null)}>✕ Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await apiFetch(`/admin/platform/laboratories/${overrideLabId}/workflow-rules`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      rule_key: newScopedRuleModal.rule_key,
+                      label: newScopedRuleModal.label,
+                      enabled: true,
+                      scope_type: newScopedRuleModal.scope_type,
+                      role_id: newScopedRuleModal.scope_type === 'role' && newScopedRuleModal.role_id ? Number(newScopedRuleModal.role_id) : null,
+                      location_id: newScopedRuleModal.scope_type === 'cc' && newScopedRuleModal.location_id ? Number(newScopedRuleModal.location_id) : null,
+                    }),
+                  });
+                  const ctrls = await apiFetch<any>(`/admin/platform/laboratories/${overrideLabId}/controls`);
+                  setOverrideControls(ctrls);
+                  setNewScopedRuleModal(null);
+                  showToast('Added scoped workflow rule');
+                }}
+              >
+                <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 10 }}>
+                  <label>
+                    Rule Scope
+                    <select value={newScopedRuleModal.scope_type} onChange={(e) => setNewScopedRuleModal({ ...newScopedRuleModal, scope_type: e.target.value })}>
+                      <option value="role">Role-wise Restriction</option>
+                      <option value="cc">Collection Center-wise Rule</option>
+                      <option value="payment">Payment-wise Control</option>
+                      <option value="lab">Lab-wide Rule</option>
+                    </select>
+                  </label>
+                  {newScopedRuleModal.scope_type === 'role' && (
+                    <label>
+                      Target Role
+                      <select value={newScopedRuleModal.role_id} onChange={(e) => setNewScopedRuleModal({ ...newScopedRuleModal, role_id: e.target.value })}>
+                        {overrideRolesData.roles.map((r) => (
+                          <option key={r.id} value={String(r.id)}>{r.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {newScopedRuleModal.scope_type === 'cc' && (
+                    <label>
+                      Target Collection Center
+                      <select value={newScopedRuleModal.location_id} onChange={(e) => setNewScopedRuleModal({ ...newScopedRuleModal, location_id: e.target.value })}>
+                        {overrideUsersData.locations.map((loc) => (
+                          <option key={loc.id} value={String(loc.id)}>{loc.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <label>
+                    Rule Key * (e.g. block_cashier_discount)
+                    <input required value={newScopedRuleModal.rule_key} onChange={(e) => setNewScopedRuleModal({ ...newScopedRuleModal, rule_key: e.target.value })} />
+                  </label>
+                  <label>
+                    Rule Description *
+                    <input required value={newScopedRuleModal.label} onChange={(e) => setNewScopedRuleModal({ ...newScopedRuleModal, label: e.target.value })} />
+                  </label>
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setNewScopedRuleModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Create &amp; Lock Rule</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {/* Create New Client Lab Modal */}
         {newLabModal && (
           <div className="modal-backdrop">
@@ -1444,12 +1708,15 @@ export const AdminModule: React.FC = () => {
         {manageLab && (
           <div className="modal-backdrop">
             <div className="modal-card" style={{ maxWidth: 1020 }}>
-              <div className="between" style={{ marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid var(--border)' }}>
-                <div>
-                  <h2 style={{ margin: 0 }}>{manageLab.name} ({manageLab.code}) — Platform Controls</h2>
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    Samples: {manageLab.samples_total ?? 0} · Patients: {manageLab.patients_total ?? 0} · CCs: {manageLab.ccs_total ?? 0} · Logins: {manageLab.users_total ?? 0}
+              <div style={{ marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid var(--border)' }}>
+                <div className="between" style={{ marginBottom: 10 }}>
+                  <div>
+                    <h2 style={{ margin: 0 }}>{manageLab.name} ({manageLab.code}) — Platform Controls</h2>
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      Samples: {manageLab.samples_total ?? 0} · Patients: {manageLab.patients_total ?? 0} · CCs: {manageLab.ccs_total ?? 0} · Logins: {manageLab.users_total ?? 0}
+                    </div>
                   </div>
+                  <button type="button" className="small" onClick={() => setManageLab(null)}>✕ Close</button>
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                   {([
@@ -1463,7 +1730,6 @@ export const AdminModule: React.FC = () => {
                       {t.lbl}
                     </button>
                   ))}
-                  <button type="button" className="small" onClick={() => setManageLab(null)}>Close</button>
                 </div>
               </div>
 

@@ -18,6 +18,7 @@ MENU_CATALOG: List[Dict] = [
             {"key": "list", "label": "Patient List"},
             {"key": "new", "label": "New Registration"},
             {"key": "doctors", "label": "Doctors"},
+            {"key": "doctor-portal", "label": "Doctor Portal"},
         ],
     },
     {

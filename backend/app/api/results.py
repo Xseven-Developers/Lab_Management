@@ -625,3 +625,136 @@ def download_report_pdf(
     db.commit()
     fname = f"{rpt.report_number}.pdf"
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename={fname}"})
+
+
+@router.get("/public/report-status")
+def public_report_status(q: str = Query(..., min_length=2), db: Session = Depends(get_db)):
+    from datetime import timedelta
+    from app.db.models import Invoice, Sample
+    query = q.strip()
+    reg = db.query(Registration).filter(Registration.lab_number.ilike(query)).first()
+    if not reg:
+        rpt_match = db.query(Report).filter(Report.report_number.ilike(query)).first()
+        if rpt_match:
+            reg = rpt_match.registration
+    if not reg:
+        pat_match = db.query(Patient).filter(Patient.mr_number.ilike(query), Patient.deleted_at.is_(None)).first()
+        if pat_match:
+            reg = db.query(Registration).filter(Registration.patient_id == pat_match.id).order_by(Registration.registered_at.desc()).first()
+    if not reg:
+        raise HTTPException(status_code=404, detail="No patient report found for this Lab No / Report No / MR No")
+
+    pat = reg.patient
+    rpt = db.query(Report).filter(Report.registration_id == reg.id).first()
+    inv = db.query(Invoice).filter(Invoice.registration_id == reg.id).first()
+    smps = db.query(Sample).filter(Sample.registration_id == reg.id).all()
+
+    max_tat = max([rt.test.tat_hours for rt in reg.tests if rt.test and rt.test.tat_hours] or [4])
+    if reg.priority == "Urgent":
+        max_tat = max(1, max_tat // 2)
+    est_ready = reg.registered_at + timedelta(hours=max_tat)
+
+    all_approved = all(rt.status in ("Approved", "Released") for rt in reg.tests) if reg.tests else False
+    any_verified = any(rt.status == "Verified" for rt in reg.tests)
+    any_saved = any(rt.status == "Saved" for rt in reg.tests)
+    smp_status = smps[0].status if smps else "Pending"
+
+    if (rpt and rpt.status in ("Approved", "Released")) or all_approved:
+        overall_status = "Ready"
+    elif any_verified:
+        overall_status = "Awaiting Pathologist Approval"
+    elif any_saved:
+        overall_status = "Result Entry / Technical Verification"
+    elif smp_status in ("Collected", "Received", "Processing"):
+        overall_status = f"Sample {smp_status}"
+    else:
+        overall_status = "Sample Pending"
+
+    balance = float(inv.balance) if inv else 0.0
+    total_amt = float(inv.net_amount) if inv else 0.0
+    paid_amt = float(inv.paid_amount) if inv else 0.0
+    payment_pending = balance > 0
+    can_download = (overall_status == "Ready") and (not payment_pending) and (rpt is not None)
+
+    return {
+        "patient_name": pat.name if pat else "",
+        "mr_number": pat.mr_number if pat else "",
+        "lab_number": reg.lab_number,
+        "report_number": rpt.report_number if rpt else None,
+        "report_id": rpt.id if rpt else None,
+        "registered_at": reg.registered_at.isoformat(),
+        "estimated_ready_at": est_ready.isoformat(),
+        "tat_hours": max_tat,
+        "overall_status": overall_status,
+        "total_amount": total_amt,
+        "paid_amount": paid_amt,
+        "balance": balance,
+        "payment_pending": payment_pending,
+        "can_download": can_download,
+        "tests": [
+            {"test_code": rt.test.code if rt.test else "", "test_name": rt.test.name if rt.test else "", "status": rt.status}
+            for rt in reg.tests
+        ],
+    }
+
+
+@router.get("/public/reports/{report_id}/pdf")
+def public_download_report_pdf(report_id: int, code: str = Query(...), db: Session = Depends(get_db)):
+    from app.db.models import Invoice
+    rpt = db.query(Report).filter(Report.id == report_id).first()
+    if not rpt:
+        raise HTTPException(status_code=404, detail="Report not found")
+    reg = rpt.registration
+    if not reg or reg.lab_number.lower() != code.strip().lower():
+        raise HTTPException(status_code=403, detail="Invalid Lab Number verification code")
+    inv = db.query(Invoice).filter(Invoice.registration_id == reg.id).first()
+    if inv and float(inv.balance) > 0:
+        raise HTTPException(status_code=402, detail=f"Payment pending (Balance: Rs {float(inv.balance):.2f}). Please clear dues to download.")
+    if rpt.status not in ("Approved", "Released"):
+        raise HTTPException(status_code=400, detail="Report is not finalized yet")
+
+    pat = reg.patient
+    buf = BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    w, h = A4
+    c.setFont("Helvetica-Bold", 16)
+    c.drawString(40, h - 50, "LABORATORY DIAGNOSTIC REPORT")
+    bc = code128.Code128(reg.lab_number, barHeight=26, barWidth=1.1)
+    bc.drawOn(c, w - 200, h - 68)
+    c.setFont("Helvetica", 8)
+    c.drawCentredString(w - 125, h - 78, f"{reg.lab_number} | {rpt.report_number}")
+    c.setFont("Helvetica", 10)
+    c.drawString(40, h - 70, f"Report No: {rpt.report_number} (v{rpt.version_no})   |   Status: {rpt.status}")
+    c.drawString(40, h - 85, f"Patient: {pat.name}   |   MR No: {pat.mr_number}   |   Lab No: {reg.lab_number}")
+    c.drawString(40, h - 100, f"Age/Gender: {pat.age_years or ''} / {pat.gender}   |   Doctor: {reg.doctor.name if reg.doctor else 'Walk-in'}")
+    c.line(40, h - 110, w - 40, h - 110)
+
+    y = h - 135
+    for rt in reg.tests:
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(40, y, f"{rt.test.name} ({rt.test.code})")
+        y -= 18
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(45, y, "Parameter")
+        c.drawString(220, y, "Result")
+        c.drawString(300, y, "Unit")
+        c.drawString(370, y, "Normal Range")
+        c.drawString(490, y, "Flag")
+        y -= 14
+        c.setFont("Helvetica", 9)
+        for res in rt.results:
+            c.drawString(45, y, res.parameter.name[:32])
+            c.drawString(220, y, str(res.value_text or "—"))
+            c.drawString(300, y, str(res.unit or ""))
+            c.drawString(370, y, str(res.normal_range_text or "—"))
+            c.drawString(490, y, str(res.flag or ""))
+            y -= 14
+        y -= 10
+        if y < 120:
+            c.showPage()
+            y = h - 60
+
+    c.showPage()
+    c.save()
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename={rpt.report_number}.pdf"})
