@@ -1,3 +1,4 @@
+import json
 from typing import List, Dict
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -17,6 +18,7 @@ MENU_CATALOG: List[Dict] = [
             {"key": "list", "label": "Patient List"},
             {"key": "new", "label": "New Registration"},
             {"key": "doctors", "label": "Doctors"},
+            {"key": "doctor-portal", "label": "Doctor Portal"},
         ],
     },
     {
@@ -115,10 +117,43 @@ MENU_CATALOG: List[Dict] = [
 
 def get_user_permissions(db: Session, user: User) -> Dict[str, List[str]]:
     role_code = user.role.code if user.role else ""
-    if role_code in ("tadmin", "super"):
-        perms = {m["menu"]: [s["key"] for s in m["submenus"]] for m in MENU_CATALOG}
-        if role_code == "super":
-            # Scope §4.1 & §14.4: Technical Admin sub-page is hidden from Lab Super Admin
+    if role_code == "tadmin":
+        # Platform Administrator has a dedicated 8-section Master Admin workspace
+        return {
+            "admin": [
+                "master-overview",
+                "master-labs",
+                "master-modules",
+                "master-overrides",
+                "master-msds",
+                "master-quotas",
+                "master-agents",
+                "master-support",
+                "tadmin",
+            ]
+        }
+
+    from app.db.models import LabSetting
+    disabled_row = (
+        db.query(LabSetting)
+        .filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == "disabled_modules")
+        .first()
+    )
+    disabled_set = set()
+    if disabled_row and disabled_row.setting_value:
+        try:
+            disabled_set = set(json.loads(disabled_row.setting_value))
+        except Exception:
+            disabled_set = set(x.strip() for x in disabled_row.setting_value.split(",") if x.strip())
+
+    if role_code == "super":
+        perms = {
+            m["menu"]: [s["key"] for s in m["submenus"]]
+            for m in MENU_CATALOG
+            if m["menu"] not in disabled_set
+        }
+        # Scope §4.1 & §14.4: Technical Admin sub-page is hidden from Lab Super Admin
+        if "admin" in perms:
             perms["admin"] = [s for s in perms["admin"] if s != "tadmin"]
         return perms
 
@@ -129,6 +164,8 @@ def get_user_permissions(db: Session, user: User) -> Dict[str, List[str]]:
     )
     result: Dict[str, List[str]] = {}
     for r in rows:
+        if r.menu_key in disabled_set:
+            continue
         result.setdefault(r.menu_key, [])
         if r.submenu_key not in result[r.menu_key]:
             result[r.menu_key].append(r.submenu_key)

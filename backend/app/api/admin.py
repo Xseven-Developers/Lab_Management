@@ -6,12 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.db.session import get_db
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from app.db.models import (
     User, Role, RolePermission, Location, WorkflowRule, NumberingSetting,
-    PrintTemplate, RegistrationFieldSetting, AuditLog, Laboratory, WhatsAppTemplate
+    PrintTemplate, RegistrationFieldSetting, AuditLog, Laboratory, WhatsAppTemplate,
+    LabSetting, Patient, Registration, Sample, Payment, HardwareAgent,
+    CriticalResult, Test, Parameter, TestParameter, ReferenceRange, TestCategory, ClientLabPayment
 )
-from app.core.security import get_current_user, hash_password
+from app.core.security import get_current_user, hash_password, create_access_token
 from app.core.permissions import MENU_CATALOG
 from app.services.audit import write_audit
 
@@ -21,6 +23,12 @@ router = APIRouter(prefix="/admin", tags=["Admin & Settings"])
 def require_admin(user: User = Depends(get_current_user)) -> User:
     if not user.role or user.role.code not in ("super", "tadmin"):
         raise HTTPException(status_code=403, detail="Administrator privileges required")
+    return user
+
+
+def require_tadmin(user: User = Depends(get_current_user)) -> User:
+    if not user.role or user.role.code != "tadmin":
+        raise HTTPException(status_code=403, detail="Technical Admin (Platform Owner) access only")
     return user
 
 
@@ -84,6 +92,11 @@ class LocationCreate(BaseModel):
 
 @router.post("/locations")
 def create_location(payload: LocationCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    max_cc_setting = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == "max_collection_centers").first()
+    if max_cc_setting and max_cc_setting.setting_value and max_cc_setting.setting_value.isdigit():
+        cur_ccs = db.query(Location).filter(Location.lab_id == user.lab_id).count()
+        if cur_ccs >= int(max_cc_setting.setting_value):
+            raise HTTPException(status_code=403, detail=f"Collection Center limit ({max_cc_setting.setting_value}) reached. Contact platform administrator.")
     loc = Location(
         lab_id=user.lab_id,
         name=payload.name.strip(),
@@ -128,7 +141,12 @@ class UserCreate(BaseModel):
 
 @router.post("/users")
 def create_user(payload: UserCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-    if db.query(User).filter(User.lab_id == user.lab_id, User.username == payload.username.strip()).first():
+    max_emp_setting = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == "max_employees").first()
+    if max_emp_setting and max_emp_setting.setting_value and max_emp_setting.setting_value.isdigit():
+        cur_users = db.query(User).filter(User.lab_id == user.lab_id).count()
+        if cur_users >= int(max_emp_setting.setting_value):
+            raise HTTPException(status_code=403, detail=f"Employee login limit ({max_emp_setting.setting_value}) reached. Contact platform administrator.")
+    if db.query(User).filter(User.username == payload.username.strip()).first():
         raise HTTPException(status_code=400, detail="Username already exists")
     new_u = User(
         lab_id=user.lab_id,
@@ -232,7 +250,16 @@ def update_role_permissions(
 @router.get("/workflow-rules")
 def get_workflow_rules(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return [
-        {"id": r.id, "rule_key": r.rule_key, "label": r.label, "enabled": r.enabled}
+        {
+            "id": r.id,
+            "rule_key": r.rule_key,
+            "label": r.label,
+            "enabled": r.enabled,
+            "is_locked_by_master": bool(r.is_locked_by_master),
+            "scope_type": r.scope_type or "lab",
+            "role_id": r.role_id,
+            "location_id": r.location_id,
+        }
         for r in db.query(WorkflowRule).filter(WorkflowRule.lab_id == user.lab_id).all()
     ]
 
@@ -242,6 +269,8 @@ def toggle_workflow_rule(rule_id: int, enabled: bool = Query(...), user: User = 
     r = db.query(WorkflowRule).filter(WorkflowRule.id == rule_id, WorkflowRule.lab_id == user.lab_id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Rule not found")
+    if r.is_locked_by_master and user.role.code != "tadmin":
+        raise HTTPException(status_code=403, detail="This workflow rule is locked by Master Administrator")
     r.enabled = enabled
     write_audit(db, user, "TOGGLE_WORKFLOW_RULE", "workflow_rule", r.rule_key, new_value=str(enabled))
     db.commit()
@@ -252,6 +281,9 @@ class WorkflowRuleCreate(BaseModel):
     rule_key: str
     label: str
     enabled: bool = True
+    scope_type: str = "lab"
+    role_id: Optional[int] = None
+    location_id: Optional[int] = None
 
 
 @router.post("/workflow-rules")
@@ -261,12 +293,20 @@ def create_workflow_rule(payload: WorkflowRuleCreate, user: User = Depends(get_c
     key = payload.rule_key.strip().lower().replace(" ", "_")
     if db.query(WorkflowRule).filter(WorkflowRule.lab_id == user.lab_id, WorkflowRule.rule_key == key).first():
         raise HTTPException(status_code=400, detail="Rule key already exists")
-    r = WorkflowRule(lab_id=user.lab_id, rule_key=key, label=payload.label.strip(), enabled=payload.enabled)
+    r = WorkflowRule(
+        lab_id=user.lab_id,
+        rule_key=key,
+        label=payload.label.strip(),
+        enabled=payload.enabled,
+        scope_type=payload.scope_type or "lab",
+        role_id=payload.role_id,
+        location_id=payload.location_id,
+    )
     db.add(r)
-    write_audit(db, user, "CREATE_WORKFLOW_RULE", "workflow_rule", key, new_value=payload.label)
+    write_audit(db, user, "CREATE_WORKFLOW_RULE", "workflow_rule", key, new_value=f"{payload.scope_type}: {payload.label}")
     db.commit()
     db.refresh(r)
-    return {"id": r.id, "rule_key": r.rule_key, "label": r.label, "enabled": r.enabled}
+    return {"id": r.id, "rule_key": r.rule_key, "label": r.label, "enabled": r.enabled, "scope_type": r.scope_type, "role_id": r.role_id, "location_id": r.location_id}
 
 
 DEFAULT_WA_TEMPLATES = [
@@ -314,7 +354,7 @@ def update_whatsapp_template(event_key: str, payload: WATemplateUpdate, user: Us
 @router.get("/numbering")
 def get_numbering(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return [
-        {"id": n.id, "kind": n.kind, "prefix": n.prefix, "frequency": n.frequency, "next_value": n.next_value}
+        {"id": n.id, "kind": n.kind, "prefix": n.prefix, "frequency": n.frequency, "next_value": n.next_value, "is_locked_by_master": bool(n.is_locked_by_master)}
         for n in db.query(NumberingSetting).filter(NumberingSetting.lab_id == user.lab_id).all()
     ]
 
@@ -335,6 +375,8 @@ def update_numbering(
     n = db.query(NumberingSetting).filter(NumberingSetting.id == setting_id, NumberingSetting.lab_id == user.lab_id).first()
     if not n:
         raise HTTPException(status_code=404, detail="Numbering setting not found")
+    if n.is_locked_by_master and user.role.code != "tadmin":
+        raise HTTPException(status_code=403, detail="This numbering setting is locked by Master Administrator")
     n.prefix = payload.prefix.strip()
     n.frequency = payload.frequency
     n.next_value = payload.next_value
@@ -346,7 +388,7 @@ def update_numbering(
 @router.get("/registration-fields")
 def get_reg_fields(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return [
-        {"id": f.id, "field_key": f.field_key, "label": f.label, "visibility": f.visibility, "sort_order": f.sort_order}
+        {"id": f.id, "field_key": f.field_key, "label": f.label, "visibility": f.visibility, "sort_order": f.sort_order, "is_locked_by_master": bool(f.is_locked_by_master)}
         for f in db.query(RegistrationFieldSetting)
         .filter(RegistrationFieldSetting.lab_id == user.lab_id)
         .order_by(RegistrationFieldSetting.sort_order.asc(), RegistrationFieldSetting.id.asc())
@@ -374,6 +416,8 @@ def update_reg_field(field_id: int, visibility: str = Query(...), user: User = D
     f = db.query(RegistrationFieldSetting).filter(RegistrationFieldSetting.id == field_id, RegistrationFieldSetting.lab_id == user.lab_id).first()
     if not f:
         raise HTTPException(status_code=404, detail="Field not found")
+    if f.is_locked_by_master and user.role.code != "tadmin":
+        raise HTTPException(status_code=403, detail="This registration field is locked by Master Administrator")
     f.visibility = visibility
     db.commit()
     return {"id": f.id, "visibility": f.visibility}
@@ -540,17 +584,813 @@ def list_audit_logs(
 
 
 @router.get("/platform/laboratories")
-def list_platform_labs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if user.role.code != "tadmin":
-        raise HTTPException(status_code=403, detail="Technical Admin access only")
-    labs = db.query(Laboratory).all()
-    return [
-        {
+def list_platform_labs(user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    labs = db.query(Laboratory).order_by(Laboratory.id.asc()).all()
+    today_start = datetime.combine(date.today(), datetime.min.time())
+    out = []
+    for l in labs:
+        samples_total = db.query(Sample).filter(Sample.lab_id == l.id).count()
+        samples_today = db.query(Sample).filter(Sample.lab_id == l.id, Sample.collected_at >= today_start).count()
+        patients_total = db.query(Patient).filter(Patient.lab_id == l.id, Patient.deleted_at.is_(None)).count()
+        regs_total = db.query(Registration).filter(Registration.lab_id == l.id).count()
+        ccs_total = db.query(Location).filter(Location.lab_id == l.id).count()
+        ccs_active = db.query(Location).filter(Location.lab_id == l.id, Location.is_active == True).count()
+        users_total = db.query(User).filter(User.lab_id == l.id).count()
+        users_active = db.query(User).filter(User.lab_id == l.id, User.is_active == True).count()
+        rev = sum(float(p.amount) for p in db.query(Payment).filter(Payment.lab_id == l.id, Payment.deleted_at.is_(None)).all())
+        out.append({
             "id": l.id,
             "name": l.name,
             "code": l.code,
             "status": l.status,
             "subscription_plan": l.subscription_plan,
-        }
-        for l in labs
+            "subscription_expiry": l.subscription_expiry.isoformat() if l.subscription_expiry else None,
+            "phone": l.phone or "",
+            "email": l.email or "",
+            "address": l.address or "",
+            "samples_total": samples_total,
+            "samples_today": samples_today,
+            "patients_total": patients_total,
+            "registrations_total": regs_total,
+            "ccs_total": ccs_total,
+            "ccs_active": ccs_active,
+            "users_total": users_total,
+            "users_active": users_active,
+            "revenue_total": rev,
+        })
+    return out
+
+
+class PlatformLabCreateIn(BaseModel):
+    name: str
+    code: str
+    subscription_plan: str = "enterprise"
+    subscription_expiry: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+    admin_username: str
+    admin_full_name: str
+    admin_password: str
+    max_collection_centers: str = "10"
+    max_employees: str = "25"
+    max_patients_monthly: str = "0"
+    max_samples_monthly: str = "0"
+
+
+@router.post("/platform/laboratories")
+def create_platform_lab(payload: PlatformLabCreateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    code_up = payload.code.strip().upper()
+    if db.query(Laboratory).filter(Laboratory.code == code_up).first():
+        raise HTTPException(status_code=400, detail=f"Laboratory code '{code_up}' already exists")
+    if db.query(User).filter(User.username == payload.admin_username.strip()).first():
+        raise HTTPException(status_code=400, detail=f"Username '{payload.admin_username.strip()}' already exists")
+
+    exp_date = date.fromisoformat(payload.subscription_expiry) if payload.subscription_expiry else None
+    lab = Laboratory(
+        name=payload.name.strip(),
+        code=code_up,
+        status="active",
+        subscription_plan=payload.subscription_plan,
+        subscription_expiry=exp_date,
+        phone=payload.phone,
+        email=payload.email,
+        address=payload.address,
+    )
+    db.add(lab)
+    db.flush()
+
+    main_loc = Location(
+        lab_id=lab.id,
+        name=f"{lab.name} - Main Lab",
+        code="MAIN",
+        type="Main Lab",
+        payment_type="Cash at Center",
+        is_main=True,
+        is_active=True,
+    )
+    db.add(main_loc)
+    db.flush()
+
+    # Standard Roles & Permissions for the new client lab
+    role_defs = [
+        ("super", "Lab Super Admin", True),
+        ("reception", "Receptionist", True),
+        ("cashier", "Cashier", True),
+        ("tech", "Lab Technician", True),
+        ("patho", "Pathologist", True),
+        ("accountant", "Accountant", True),
+        ("stock", "Stock Manager", True),
     ]
+    super_role = None
+    for rc, rn, is_sys in role_defs:
+        r = Role(lab_id=lab.id, code=rc, name=rn, is_system=is_sys)
+        db.add(r)
+        db.flush()
+        if rc == "super":
+            super_role = r
+            for m in MENU_CATALOG:
+                for sm in m["submenus"]:
+                    if sm["key"] == "tadmin":
+                        continue
+                    db.add(RolePermission(role_id=r.id, menu_key=m["menu"], submenu_key=sm["key"], action="view", allowed=True))
+            for act in ("add_payment", "edit_payment", "delete_payment", "edit_result", "verify_result", "approve_report", "return_result"):
+                db.add(RolePermission(role_id=r.id, menu_key="_actions", submenu_key="_actions", action=act, allowed=True))
+        elif rc == "reception":
+            for mkey, subs in [("dashboard", ["overview"]), ("patient", ["new", "list", "doctors"]), ("samples", ["tracking", "home", "camps", "labels"]), ("results", ["patient-reports"]), ("accounting", ["invoices"]), ("reports", ["online"])]:
+                for sk in subs:
+                    db.add(RolePermission(role_id=r.id, menu_key=mkey, submenu_key=sk, action="view", allowed=True))
+        elif rc == "cashier":
+            for mkey, subs in [("dashboard", ["overview"]), ("patient", ["list"]), ("accounting", ["invoices", "payments"]), ("reports", ["online"])]:
+                for sk in subs:
+                    db.add(RolePermission(role_id=r.id, menu_key=mkey, submenu_key=sk, action="view", allowed=True))
+            db.add(RolePermission(role_id=r.id, menu_key="_actions", submenu_key="_actions", action="add_payment", allowed=True))
+        elif rc == "tech":
+            for mkey, subs in [("dashboard", ["overview"]), ("samples", ["tracking", "labels"]), ("results", ["entry", "pending"]), ("stock", ["list", "issue", "expiry"]), ("qc", ["runs", "summary"]), ("msds", ["tests", "parameters"])]:
+                for sk in subs:
+                    db.add(RolePermission(role_id=r.id, menu_key=mkey, submenu_key=sk, action="view", allowed=True))
+            for act in ("edit_result", "verify_result"):
+                db.add(RolePermission(role_id=r.id, menu_key="_actions", submenu_key="_actions", action=act, allowed=True))
+        elif rc == "patho":
+            for mkey, subs in [("dashboard", ["overview"]), ("results", ["entry", "verification", "critical", "pending", "patient-reports"]), ("qc", ["runs", "summary"]), ("reports", ["templates", "analytics"]), ("msds", ["tests", "parameters", "interpretations"])]:
+                for sk in subs:
+                    db.add(RolePermission(role_id=r.id, menu_key=mkey, submenu_key=sk, action="view", allowed=True))
+            for act in ("edit_result", "verify_result", "approve_report", "return_result"):
+                db.add(RolePermission(role_id=r.id, menu_key="_actions", submenu_key="_actions", action=act, allowed=True))
+
+    # Default Workflow Rules & Quotas
+    for rk, rlbl, en in [
+        ("block_release_if_balance", "Block report release if invoice balance > 0", False),
+        ("require_refund_before_delete", "Require paid invoice refund before patient deletion", True),
+        ("auto_complete_sample_on_result", "Auto-complete sample status when results are saved", True),
+        ("require_verification_before_approve", "Require technical verification before Pathologist approval", True),
+    ]:
+        db.add(WorkflowRule(lab_id=lab.id, rule_key=rk, label=rlbl, enabled=en))
+
+    for kind, pref in [("MR", f"{code_up}-MR-"), ("LAB", f"{code_up}-LAB-"), ("INV", f"{code_up}-INV-"), ("RPT", f"{code_up}-RPT-")]:
+        db.add(NumberingSetting(lab_id=lab.id, kind=kind, prefix=pref, frequency="Daily", next_value=1001))
+
+    for sk, sv in [
+        ("max_collection_centers", payload.max_collection_centers),
+        ("max_employees", payload.max_employees),
+        ("max_patients_monthly", payload.max_patients_monthly),
+        ("max_samples_monthly", payload.max_samples_monthly),
+        ("max_discount_pct", "50"),
+        ("allow_bulk_import", "true"),
+        ("doctor_show_profit", "true"),
+        ("doctor_show_payments", "true"),
+        ("doctor_show_samples", "true"),
+    ]:
+        db.add(LabSetting(lab_id=lab.id, setting_key=sk, setting_value=sv, is_locked=True))
+
+    admin_user = User(
+        lab_id=lab.id,
+        username=payload.admin_username.strip(),
+        password_hash=hash_password(payload.admin_password),
+        full_name=payload.admin_full_name.strip(),
+        role_id=super_role.id,
+        location_id=None,
+        is_active=True,
+    )
+    db.add(admin_user)
+    write_audit(db, user, "CREATE_LABORATORY", "laboratory", code_up, new_value=f"admin={admin_user.username}")
+    db.commit()
+    db.refresh(lab)
+    return {"id": lab.id, "code": lab.code, "admin_username": admin_user.username}
+
+
+class PlatformLabUpdateIn(BaseModel):
+    name: Optional[str] = None
+    status: Optional[str] = None
+    subscription_plan: Optional[str] = None
+    subscription_expiry: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+
+
+@router.patch("/platform/laboratories/{lab_id}")
+def update_platform_lab(lab_id: int, payload: PlatformLabUpdateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    lab = db.query(Laboratory).filter(Laboratory.id == lab_id).first()
+    if not lab:
+        raise HTTPException(status_code=404, detail="Laboratory not found")
+    if payload.name is not None:
+        lab.name = payload.name.strip()
+    if payload.status is not None:
+        lab.status = payload.status
+    if payload.subscription_plan is not None:
+        lab.subscription_plan = payload.subscription_plan
+    if payload.subscription_expiry is not None:
+        lab.subscription_expiry = date.fromisoformat(payload.subscription_expiry) if payload.subscription_expiry else None
+    if payload.phone is not None:
+        lab.phone = payload.phone
+    if payload.email is not None:
+        lab.email = payload.email
+    if payload.address is not None:
+        lab.address = payload.address
+    write_audit(db, user, "UPDATE_LABORATORY", "laboratory", lab.code, new_value=f"status={lab.status}, plan={lab.subscription_plan}")
+    db.commit()
+    return {"updated": True, "id": lab.id, "status": lab.status}
+
+
+@router.get("/platform/laboratories/{lab_id}/controls")
+def get_platform_lab_controls(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    rules = db.query(WorkflowRule).filter(WorkflowRule.lab_id == lab_id).all()
+    settings_rows = db.query(LabSetting).filter(LabSetting.lab_id == lab_id).all()
+    numbering = db.query(NumberingSetting).filter(NumberingSetting.lab_id == lab_id).all()
+    reg_fields = db.query(RegistrationFieldSetting).filter(RegistrationFieldSetting.lab_id == lab_id).order_by(RegistrationFieldSetting.sort_order.asc()).all()
+    return {
+        "rules": [
+            {
+                "id": r.id,
+                "rule_key": r.rule_key,
+                "label": r.label,
+                "enabled": r.enabled,
+                "is_locked_by_master": bool(r.is_locked_by_master),
+                "scope_type": r.scope_type or "lab",
+                "role_id": r.role_id,
+                "location_id": r.location_id,
+            }
+            for r in rules
+        ],
+        "settings": [{"id": s.id, "setting_key": s.setting_key, "setting_value": s.setting_value, "is_locked": s.is_locked} for s in settings_rows],
+        "numbering": [{"id": n.id, "kind": n.kind, "prefix": n.prefix, "frequency": n.frequency, "next_value": n.next_value, "is_locked_by_master": bool(n.is_locked_by_master)} for n in numbering],
+        "reg_fields": [{"id": f.id, "field_key": f.field_key, "label": f.label, "visibility": f.visibility, "is_locked_by_master": bool(f.is_locked_by_master)} for f in reg_fields],
+    }
+
+
+class PlatformControlsUpdateIn(BaseModel):
+    rules: Optional[List[dict]] = None
+    settings: Optional[List[dict]] = None
+    numbering: Optional[List[dict]] = None
+    reg_fields: Optional[List[dict]] = None
+
+
+@router.put("/platform/laboratories/{lab_id}/controls")
+def update_platform_lab_controls(lab_id: int, payload: PlatformControlsUpdateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    if payload.rules:
+        for item in payload.rules:
+            r = db.query(WorkflowRule).filter(WorkflowRule.id == item.get("id"), WorkflowRule.lab_id == lab_id).first()
+            if r:
+                r.enabled = bool(item.get("enabled"))
+                if "is_locked_by_master" in item:
+                    r.is_locked_by_master = bool(item.get("is_locked_by_master"))
+    if payload.settings:
+        for item in payload.settings:
+            sk = item.get("setting_key")
+            if not sk:
+                continue
+            s = db.query(LabSetting).filter(LabSetting.lab_id == lab_id, LabSetting.setting_key == sk).first()
+            if not s:
+                s = LabSetting(lab_id=lab_id, setting_key=sk, setting_value=str(item.get("setting_value", "")), is_locked=bool(item.get("is_locked", True)))
+                db.add(s)
+            else:
+                s.setting_value = str(item.get("setting_value", ""))
+                s.is_locked = bool(item.get("is_locked", True))
+    if payload.numbering:
+        for item in payload.numbering:
+            n = db.query(NumberingSetting).filter(NumberingSetting.id == item.get("id"), NumberingSetting.lab_id == lab_id).first()
+            if n:
+                if "prefix" in item:
+                    n.prefix = str(item["prefix"]).strip()
+                if "frequency" in item:
+                    n.frequency = str(item["frequency"])
+                if "next_value" in item:
+                    n.next_value = int(item["next_value"])
+                if "is_locked_by_master" in item:
+                    n.is_locked_by_master = bool(item["is_locked_by_master"])
+    if payload.reg_fields:
+        for item in payload.reg_fields:
+            f = db.query(RegistrationFieldSetting).filter(RegistrationFieldSetting.id == item.get("id"), RegistrationFieldSetting.lab_id == lab_id).first()
+            if f:
+                if "visibility" in item:
+                    f.visibility = str(item["visibility"])
+                if "is_locked_by_master" in item:
+                    f.is_locked_by_master = bool(item["is_locked_by_master"])
+    write_audit(db, user, "UPDATE_LAB_CONTROLS", "laboratory", lab_id)
+    db.commit()
+    return {"updated": True}
+
+
+@router.get("/platform/laboratories/{lab_id}/users")
+def list_platform_lab_users(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    users = db.query(User).filter(User.lab_id == lab_id).all()
+    locs = db.query(Location).filter(Location.lab_id == lab_id).all()
+    return {
+        "users": [
+            {
+                "id": u.id,
+                "username": u.username,
+                "full_name": u.full_name,
+                "role_id": u.role_id,
+                "role_name": u.role.name if u.role else "",
+                "role_code": u.role.code if u.role else "",
+                "location_id": u.location_id,
+                "location_name": u.location.name if u.location else "All Collection Centers",
+                "is_active": u.is_active,
+                "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
+            }
+            for u in users
+        ],
+        "locations": [{"id": l.id, "name": l.name, "code": l.code} for l in locs],
+    }
+
+
+@router.post("/platform/laboratories/{lab_id}/users")
+def create_platform_lab_user(lab_id: int, payload: UserCreate, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    if db.query(User).filter(User.username == payload.username.strip()).first():
+        raise HTTPException(status_code=400, detail="Username already exists")
+    new_u = User(
+        lab_id=lab_id,
+        username=payload.username.strip(),
+        password_hash=hash_password(payload.password),
+        full_name=payload.full_name.strip(),
+        role_id=payload.role_id,
+        location_id=payload.location_id,
+        is_active=True,
+    )
+    db.add(new_u)
+    write_audit(db, user, "PLATFORM_CREATE_USER", "user", new_u.username)
+    db.commit()
+    db.refresh(new_u)
+    return {"id": new_u.id, "username": new_u.username}
+
+
+@router.post("/platform/users/{target_user_id}/toggle-active")
+def platform_toggle_user(target_user_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    u = db.query(User).filter(User.id == target_user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    if u.id == user.id:
+        raise HTTPException(status_code=400, detail="Cannot deactivate your own active session")
+    u.is_active = not u.is_active
+    write_audit(db, user, "PLATFORM_TOGGLE_USER", "user", u.username, new_value=str(u.is_active))
+    db.commit()
+    return {"id": u.id, "is_active": u.is_active}
+
+
+class PlatformUserUpdateIn(BaseModel):
+    full_name: Optional[str] = None
+    role_id: Optional[int] = None
+    location_id: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
+@router.patch("/platform/users/{target_user_id}")
+def platform_update_user(target_user_id: int, payload: PlatformUserUpdateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    u = db.query(User).filter(User.id == target_user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    if payload.full_name is not None:
+        u.full_name = payload.full_name.strip()
+    if payload.role_id is not None:
+        u.role_id = payload.role_id
+    if payload.location_id is not None:
+        u.location_id = payload.location_id if payload.location_id > 0 else None
+    if payload.is_active is not None:
+        if u.id == user.id and not payload.is_active:
+            raise HTTPException(status_code=400, detail="Cannot deactivate your own active session")
+        u.is_active = payload.is_active
+    write_audit(db, user, "PLATFORM_UPDATE_USER", "user", u.username, new_value=f"role={u.role_id}, loc={u.location_id}, active={u.is_active}")
+    db.commit()
+    return {"updated": True, "id": u.id}
+
+
+@router.post("/platform/users/{target_user_id}/reset-password")
+def platform_reset_password(target_user_id: int, payload: ResetPasswordIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    u = db.query(User).filter(User.id == target_user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    u.password_hash = hash_password(payload.new_password)
+    write_audit(db, user, "PLATFORM_RESET_PASSWORD", "user", u.username)
+    db.commit()
+    return {"reset": True}
+
+
+@router.get("/platform/laboratories/{lab_id}/roles")
+def list_platform_lab_roles(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    roles = db.query(Role).filter(Role.lab_id == lab_id).all()
+    out = []
+    for r in roles:
+        perms = db.query(RolePermission).filter(RolePermission.role_id == r.id, RolePermission.allowed == True).all()
+        menu_map: dict = {}
+        actions: dict = {}
+        for p in perms:
+            if p.menu_key == "_actions":
+                actions[p.action] = True
+            else:
+                menu_map.setdefault(p.menu_key, []).append(p.submenu_key)
+        out.append({"id": r.id, "name": r.name, "code": r.code, "permissions": menu_map, "actions": actions})
+    return {"roles": out, "catalog": MENU_CATALOG}
+
+
+@router.put("/platform/laboratories/{lab_id}/roles/{role_id}/permissions")
+def update_platform_lab_role_perms(lab_id: int, role_id: int, payload: RolePermissionsUpdate, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    role = db.query(Role).filter(Role.id == role_id, Role.lab_id == lab_id).first()
+    if not role:
+        raise HTTPException(status_code=404, detail="Role not found")
+    db.query(RolePermission).filter(RolePermission.role_id == role.id).delete()
+    for menu_key, subs in payload.permissions.items():
+        for sub_key in subs:
+            db.add(RolePermission(role_id=role.id, menu_key=menu_key, submenu_key=sub_key, action="view", allowed=True))
+    for act_key, allowed in payload.actions.items():
+        if allowed:
+            db.add(RolePermission(role_id=role.id, menu_key="_actions", submenu_key="_actions", action=act_key, allowed=True))
+    write_audit(db, user, "PLATFORM_UPDATE_ROLE_PERMS", "role", f"lab={lab_id}:{role.name}")
+    db.commit()
+    return {"updated": True}
+
+
+@router.get("/platform/audit-logs")
+def list_platform_audit_logs(
+    lab_id: Optional[int] = Query(None),
+    user_id: Optional[int] = Query(None),
+    user: User = Depends(require_tadmin),
+    db: Session = Depends(get_db),
+):
+    q = db.query(AuditLog)
+    if lab_id:
+        q = q.filter(AuditLog.lab_id == lab_id)
+    if user_id:
+        q = q.filter(AuditLog.user_id == user_id)
+    rows = q.order_by(AuditLog.at.desc()).limit(250).all()
+    return [
+        {
+            "id": a.id,
+            "lab_id": a.lab_id,
+            "username": a.user.username if a.user else "System",
+            "role_name": a.role_name,
+            "action": a.action,
+            "entity": a.entity,
+            "entity_id": a.entity_id,
+            "new_value": a.new_value or a.old_value or "",
+            "at": a.at.isoformat(),
+        }
+        for a in rows
+    ]
+
+
+@router.get("/platform/overview")
+def platform_overview(user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    today_start = datetime.combine(date.today(), datetime.min.time())
+    soon_cutoff = date.today() + timedelta(days=30)
+    labs = db.query(Laboratory).all()
+    total_patients_today = db.query(Patient).filter(Patient.deleted_at.is_(None), Patient.created_at >= today_start).count()
+    total_samples_today = db.query(Sample).filter(Sample.collected_at >= today_start).count()
+    pending_critical = db.query(CriticalResult).filter(CriticalResult.notified_at.is_(None)).count()
+    offline_agents = db.query(HardwareAgent).filter(HardwareAgent.status != "Online").count()
+    online_agents = db.query(HardwareAgent).filter(HardwareAgent.status == "Online").count()
+    expiring_labs = [
+        {"id": l.id, "code": l.code, "name": l.name, "expiry": l.subscription_expiry.isoformat()}
+        for l in labs
+        if l.subscription_expiry and l.subscription_expiry <= soon_cutoff
+    ]
+    total_rev = sum(float(p.amount) for p in db.query(Payment).filter(Payment.deleted_at.is_(None)).all())
+    return {
+        "total_labs": len(labs),
+        "active_labs": sum(1 for l in labs if l.status == "active"),
+        "total_patients_today": total_patients_today,
+        "total_samples_today": total_samples_today,
+        "combined_revenue": total_rev,
+        "pending_critical_alerts": pending_critical,
+        "offline_agents": offline_agents,
+        "online_agents": online_agents,
+        "expiring_labs": expiring_labs,
+    }
+
+
+@router.get("/platform/laboratories/{lab_id}/modules")
+def get_platform_lab_modules(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    row = db.query(LabSetting).filter(LabSetting.lab_id == lab_id, LabSetting.setting_key == "disabled_modules").first()
+    disabled: List[str] = []
+    if row and row.setting_value:
+        try:
+            disabled = json.loads(row.setting_value)
+        except Exception:
+            disabled = [x.strip() for x in row.setting_value.split(",") if x.strip()]
+    return {
+        "disabled_modules": disabled,
+        "modules": [{"menu": m["menu"], "label": m["label"], "enabled": m["menu"] not in disabled} for m in MENU_CATALOG],
+    }
+
+
+class PlatformModulesUpdateIn(BaseModel):
+    disabled_modules: List[str]
+
+
+@router.put("/platform/laboratories/{lab_id}/modules")
+def update_platform_lab_modules(lab_id: int, payload: PlatformModulesUpdateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    row = db.query(LabSetting).filter(LabSetting.lab_id == lab_id, LabSetting.setting_key == "disabled_modules").first()
+    val = json.dumps(payload.disabled_modules)
+    if not row:
+        row = LabSetting(lab_id=lab_id, setting_key="disabled_modules", setting_value=val, is_locked=True)
+        db.add(row)
+    else:
+        row.setting_value = val
+        row.is_locked = True
+    write_audit(db, user, "UPDATE_LAB_MODULES", "laboratory", str(lab_id), new_value=val)
+    db.commit()
+    return {"updated": True, "disabled_modules": payload.disabled_modules}
+
+
+@router.get("/platform/msds-master")
+def get_platform_msds_master(user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    # Use Lab 1 (main starter catalog) as the Global MSDS Master
+    tests = db.query(Test).filter(Test.lab_id == 1).order_by(Test.id.asc()).all()
+    cats = {c.id: c.name for c in db.query(TestCategory).filter(TestCategory.lab_id == 1).all()}
+    return [
+        {
+            "id": t.id,
+            "code": t.code,
+            "name": t.name,
+            "category": cats.get(t.category_id, "General"),
+            "price": float(t.base_rate),
+            "tat_hours": t.tat_hours,
+            "is_active": t.is_active,
+        }
+        for t in tests
+    ]
+
+
+@router.post("/platform/laboratories/{lab_id}/clone-msds")
+def clone_msds_to_lab(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    if lab_id == 1:
+        return {"cloned_tests": 0, "message": "Lab 1 is already the Master MSDS source"}
+    src_cats = {c.id: c for c in db.query(TestCategory).filter(TestCategory.lab_id == 1).all()}
+    dst_cats = {c.name: c for c in db.query(TestCategory).filter(TestCategory.lab_id == lab_id).all()}
+    cat_map = {}
+    for cid, sc in src_cats.items():
+        if sc.name not in dst_cats:
+            nc = TestCategory(lab_id=lab_id, name=sc.name, sort_order=sc.sort_order)
+            db.add(nc)
+            db.flush()
+            dst_cats[sc.name] = nc
+        cat_map[cid] = dst_cats[sc.name].id
+
+    existing_codes = {t.code for t in db.query(Test).filter(Test.lab_id == lab_id).all()}
+    src_tests = db.query(Test).filter(Test.lab_id == 1).all()
+    cloned = 0
+    for st in src_tests:
+        if st.code in existing_codes:
+            continue
+        nt = Test(
+            lab_id=lab_id,
+            category_id=cat_map.get(st.category_id),
+            code=st.code,
+            name=st.name,
+            base_rate=st.base_rate,
+            specimen_type=st.specimen_type,
+            container=st.container,
+            tat_hours=st.tat_hours,
+            is_active=st.is_active,
+        )
+        db.add(nt)
+        db.flush()
+        cloned += 1
+        for tp in db.query(TestParameter).filter(TestParameter.test_id == st.id).all():
+            sp = db.query(Parameter).filter(Parameter.id == tp.parameter_id).first()
+            if not sp:
+                continue
+            np = Parameter(
+                lab_id=lab_id,
+                name=sp.name,
+                code=sp.code,
+                unit=sp.unit,
+                result_type=sp.result_type,
+                method=sp.method,
+                group_header=sp.group_header,
+                default_note=sp.default_note,
+                default_interpretation=sp.default_interpretation,
+            )
+            db.add(np)
+            db.flush()
+            db.add(TestParameter(test_id=nt.id, parameter_id=np.id, sort_order=tp.sort_order))
+            for rr in db.query(ReferenceRange).filter(ReferenceRange.parameter_id == sp.id).all():
+                db.add(ReferenceRange(
+                    parameter_id=np.id,
+                    gender=rr.gender,
+                    age_min_days=rr.age_min_days,
+                    age_max_days=rr.age_max_days,
+                    normal_low=rr.normal_low,
+                    normal_high=rr.normal_high,
+                    critical_low=rr.critical_low,
+                    critical_high=rr.critical_high,
+                    text_range=rr.text_range,
+                ))
+    write_audit(db, user, "CLONE_MSDS_MASTER", "laboratory", str(lab_id), new_value=f"cloned={cloned}")
+    db.commit()
+    return {"cloned_tests": cloned}
+
+
+@router.get("/platform/agents")
+def list_platform_agents(lab_id: Optional[int] = Query(None), user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    q = db.query(HardwareAgent)
+    if lab_id:
+        q = q.filter(HardwareAgent.lab_id == lab_id)
+    labs = {l.id: l for l in db.query(Laboratory).all()}
+    return [
+        {
+            "id": a.id,
+            "lab_id": a.lab_id,
+            "lab_code": labs[a.lab_id].code if a.lab_id in labs else "",
+            "lab_name": labs[a.lab_id].name if a.lab_id in labs else "",
+            "name": a.name,
+            "os_type": a.os_type,
+            "hostname": a.hostname or "—",
+            "pairing_token": a.pairing_token,
+            "printer_status": a.printer_status,
+            "hl7_port_status": a.hl7_port_status,
+            "status": a.status,
+            "last_heartbeat_at": a.last_heartbeat_at.isoformat() if a.last_heartbeat_at else None,
+        }
+        for a in q.order_by(HardwareAgent.id.desc()).all()
+    ]
+
+
+class AgentCreateIn(BaseModel):
+    lab_id: int
+    name: str
+    os_type: str = "Windows"
+
+
+@router.post("/platform/agents")
+def create_platform_agent(payload: AgentCreateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    token = f"AGT-{uuid.uuid4().hex[:16].upper()}"
+    a = HardwareAgent(
+        lab_id=payload.lab_id,
+        name=payload.name.strip(),
+        os_type=payload.os_type,
+        pairing_token=token,
+        status="Offline",
+    )
+    db.add(a)
+    write_audit(db, user, "CREATE_HARDWARE_AGENT", "hardware_agent", a.name, new_value=f"lab={payload.lab_id}, os={payload.os_type}")
+    db.commit()
+    db.refresh(a)
+    return {"id": a.id, "pairing_token": a.pairing_token}
+
+
+class AgentHeartbeatIn(BaseModel):
+    pairing_token: str
+    os_type: Optional[str] = None
+    hostname: Optional[str] = None
+    printer_status: Optional[str] = None
+    hl7_port_status: Optional[str] = None
+
+
+@router.post("/platform/agents/heartbeat")
+def agent_heartbeat(payload: AgentHeartbeatIn, db: Session = Depends(get_db)):
+    a = db.query(HardwareAgent).filter(HardwareAgent.pairing_token == payload.pairing_token).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Invalid agent pairing token")
+    if payload.os_type:
+        a.os_type = payload.os_type
+    if payload.hostname:
+        a.hostname = payload.hostname
+    if payload.printer_status:
+        a.printer_status = payload.printer_status
+    if payload.hl7_port_status:
+        a.hl7_port_status = payload.hl7_port_status
+    a.status = "Online"
+    a.last_heartbeat_at = datetime.utcnow()
+    db.commit()
+    return {"ok": True, "lab_id": a.lab_id, "agent_id": a.id}
+
+
+@router.delete("/platform/agents/{agent_id}")
+def delete_platform_agent(agent_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    a = db.query(HardwareAgent).filter(HardwareAgent.id == agent_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    db.delete(a)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.post("/platform/laboratories/{lab_id}/impersonate")
+def impersonate_lab(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    lab = db.query(Laboratory).filter(Laboratory.id == lab_id).first()
+    if not lab:
+        raise HTTPException(status_code=404, detail="Laboratory not found")
+    super_role = db.query(Role).filter(Role.lab_id == lab_id, Role.code == "super").first()
+    target_user = None
+    if super_role:
+        target_user = db.query(User).filter(User.lab_id == lab_id, User.role_id == super_role.id, User.is_active == True).first()
+    if not target_user:
+        target_user = db.query(User).filter(User.lab_id == lab_id, User.is_active == True).first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail="No active user found in target laboratory")
+    token = create_access_token({"sub": str(target_user.id), "impersonated_by": user.username})
+    write_audit(db, user, "IMPERSONATE_LAB", "laboratory", lab.code, new_value=f"as={target_user.username}")
+    db.commit()
+    return {"access_token": token, "lab_code": lab.code, "lab_name": lab.name, "as_username": target_user.username}
+
+
+@router.get("/platform/laboratories/{lab_id}/snapshot")
+def export_lab_snapshot(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    lab = db.query(Laboratory).filter(Laboratory.id == lab_id).first()
+    if not lab:
+        raise HTTPException(status_code=404, detail="Laboratory not found")
+    patients = db.query(Patient).filter(Patient.lab_id == lab_id, Patient.deleted_at.is_(None)).count()
+    regs = db.query(Registration).filter(Registration.lab_id == lab_id).count()
+    tests = db.query(Test).filter(Test.lab_id == lab_id).count()
+    users = [{"username": u.username, "full_name": u.full_name, "active": u.is_active} for u in db.query(User).filter(User.lab_id == lab_id).all()]
+    write_audit(db, user, "EXPORT_LAB_SNAPSHOT", "laboratory", lab.code)
+    db.commit()
+    return {
+        "exported_at": datetime.utcnow().isoformat(),
+        "laboratory": {"id": lab.id, "code": lab.code, "name": lab.name, "status": lab.status, "plan": lab.subscription_plan},
+        "counts": {"patients": patients, "registrations": regs, "tests": tests},
+        "users": users,
+    }
+
+
+@router.post("/platform/laboratories/{lab_id}/workflow-rules")
+def create_platform_lab_workflow_rule(lab_id: int, payload: WorkflowRuleCreate, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    key = payload.rule_key.strip().lower().replace(" ", "_")
+    if db.query(WorkflowRule).filter(WorkflowRule.lab_id == lab_id, WorkflowRule.rule_key == key).first():
+        raise HTTPException(status_code=400, detail="Rule key already exists in this lab")
+    r = WorkflowRule(
+        lab_id=lab_id,
+        rule_key=key,
+        label=payload.label.strip(),
+        enabled=payload.enabled,
+        is_locked_by_master=True,
+        scope_type=payload.scope_type or "lab",
+        role_id=payload.role_id,
+        location_id=payload.location_id,
+    )
+    db.add(r)
+    write_audit(db, user, "PLATFORM_CREATE_WORKFLOW_RULE", "workflow_rule", key, new_value=f"lab={lab_id}, scope={r.scope_type}")
+    db.commit()
+    db.refresh(r)
+    return {"id": r.id, "rule_key": r.rule_key, "label": r.label, "enabled": r.enabled, "scope_type": r.scope_type, "role_id": r.role_id, "location_id": r.location_id}
+
+
+@router.get("/platform/client-payments")
+def list_client_lab_payments(lab_id: Optional[int] = Query(None), user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    q = db.query(ClientLabPayment)
+    if lab_id:
+        q = q.filter(ClientLabPayment.lab_id == lab_id)
+    labs = {l.id: l for l in db.query(Laboratory).all()}
+    return [
+        {
+            "id": p.id,
+            "lab_id": p.lab_id,
+            "lab_code": labs[p.lab_id].code if p.lab_id in labs else "",
+            "lab_name": labs[p.lab_id].name if p.lab_id in labs else "",
+            "amount": float(p.amount),
+            "payment_method": p.payment_method,
+            "reference_no": p.reference_no or "",
+            "period_months": p.period_months,
+            "notes": p.notes or "",
+            "paid_at": p.paid_at.isoformat(),
+        }
+        for p in q.order_by(ClientLabPayment.paid_at.desc()).all()
+    ]
+
+
+class ClientPaymentCreateIn(BaseModel):
+    lab_id: int
+    amount: float
+    payment_method: str = "Bank Transfer"
+    reference_no: Optional[str] = None
+    period_months: int = 1
+    notes: Optional[str] = None
+    extend_subscription: bool = True
+
+
+@router.post("/platform/client-payments")
+def create_client_lab_payment(payload: ClientPaymentCreateIn, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    lab = db.query(Laboratory).filter(Laboratory.id == payload.lab_id).first()
+    if not lab:
+        raise HTTPException(status_code=404, detail="Laboratory not found")
+    p = ClientLabPayment(
+        lab_id=lab.id,
+        amount=payload.amount,
+        payment_method=payload.payment_method,
+        reference_no=payload.reference_no,
+        period_months=max(1, payload.period_months),
+        notes=payload.notes,
+        recorded_by=user.id,
+    )
+    db.add(p)
+    if payload.extend_subscription:
+        base_dt = lab.subscription_expiry if (lab.subscription_expiry and lab.subscription_expiry > date.today()) else date.today()
+        lab.subscription_expiry = base_dt + timedelta(days=30 * max(1, payload.period_months))
+        lab.status = "active"
+    write_audit(db, user, "RECORD_CLIENT_PAYMENT", "laboratory", lab.code, new_value=f"Rs {payload.amount} ({payload.period_months}m)")
+    db.commit()
+    db.refresh(p)
+    return {"id": p.id, "lab_id": lab.id, "new_expiry": lab.subscription_expiry.isoformat() if lab.subscription_expiry else None}
+
+
+@router.delete("/platform/client-payments/{payment_id}")
+def delete_client_lab_payment(payment_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    p = db.query(ClientLabPayment).filter(ClientLabPayment.id == payment_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Client payment not found")
+    db.delete(p)
+    write_audit(db, user, "DELETE_CLIENT_PAYMENT", "client_lab_payment", str(payment_id))
+    db.commit()
+    return {"deleted": True}

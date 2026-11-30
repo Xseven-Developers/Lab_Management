@@ -29,6 +29,8 @@ export const PatientModule: React.FC = () => {
   } | null>(null);
   const [deletePatientModal, setDeletePatientModal] = useState<{ id: number; name: string; mr_number: string; error?: string } | null>(null);
   const [rejectSampleModal, setRejectSampleModal] = useState<{ sampleId: number; reason: string } | null>(null);
+  const [doctorPortal, setDoctorPortal] = useState<any>(null);
+  const [docPortalTab, setDocPortalTab] = useState<'samples' | 'profit'>('samples');
 
   const openPatientProfile = async (p: any) => {
     setSelectedPatient(p);
@@ -70,7 +72,99 @@ export const PatientModule: React.FC = () => {
   useEffect(() => {
     if (activeSub === 'list') loadPatients();
     if (activeSub === 'doctors') loadDoctors();
+    if (activeSub === 'doctor-portal') apiFetch<any>('/doctor/portal').then(setDoctorPortal).catch(() => {});
   }, [activeSub]);
+
+  if (activeSub === 'doctor-portal') {
+    const vis = doctorPortal?.visibility || { show_profit: true, show_payments: true, show_samples: true };
+    const sum = doctorPortal?.summary || {};
+    return (
+      <div>
+        <h1>Doctor Portal {doctorPortal?.doctor ? `— ${doctorPortal.doctor.name}` : ''}</h1>
+        <div className="sub">
+          Referred samples tracking, profit commission &amp; payment balance (visibility controlled by Lab Admin)
+        </div>
+        <div className="kpis">
+          <div className="kpi-card shade-1"><div><div className="kpi-lbl">Total Referred Patients</div><div className="kpi-num">{sum.total_referrals ?? 0}</div></div></div>
+          {vis.show_profit && (
+            <div className="kpi-card shade-2"><div><div className="kpi-lbl">Total Profit Earned</div><div className="kpi-num">{formatMoney(sum.total_earned || 0)}</div></div></div>
+          )}
+          {vis.show_profit && vis.show_payments && (
+            <>
+              <div className="kpi-card shade-3"><div><div className="kpi-lbl">Paid Commission</div><div className="kpi-num">{formatMoney(sum.total_paid || 0)}</div></div></div>
+              <div className="kpi-card shade-4"><div><div className="kpi-lbl">Remaining Balance</div><div className="kpi-num">{formatMoney(sum.remaining_balance || 0)}</div></div></div>
+            </>
+          )}
+        </div>
+
+        <div className="row" style={{ gap: 8, marginBottom: 12 }}>
+          {vis.show_samples && (
+            <button type="button" className={docPortalTab === 'samples' ? 'primary' : ''} onClick={() => setDocPortalTab('samples')}>
+              My Referred Samples ({(doctorPortal?.samples || []).length})
+            </button>
+          )}
+          {vis.show_profit && (
+            <button type="button" className={docPortalTab === 'profit' ? 'primary' : ''} onClick={() => setDocPortalTab('profit')}>
+              Profit &amp; Payment Ledger ({(doctorPortal?.profit_ledger || []).length})
+            </button>
+          )}
+        </div>
+
+        {docPortalTab === 'samples' && vis.show_samples && (
+          <div className="panel">
+            <table>
+              <thead>
+                <tr>
+                  <th>Lab No</th>
+                  <th>Patient</th>
+                  <th>Tests</th>
+                  <th>Sample Status</th>
+                  <th>Result Status</th>
+                  {vis.show_payments && <th className="num-col">Net / Paid / Bal</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {(doctorPortal?.samples || []).map((s: any) => (
+                  <tr key={s.registration_id}>
+                    <td><code><strong>{s.lab_number}</strong></code></td>
+                    <td>{s.patient_name} ({s.mr_number})</td>
+                    <td>{s.tests}</td>
+                    <td><span className="tag blue">{s.sample_status}</span></td>
+                    <td><span className="tag amber">{s.result_status}</span></td>
+                    {vis.show_payments && (
+                      <td className="num-col">
+                        {formatMoney(s.total_amount || 0)} / {formatMoney(s.paid_amount || 0)} / <strong>{formatMoney(s.balance || 0)}</strong>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {docPortalTab === 'profit' && vis.show_profit && (
+          <div className="panel">
+            <table>
+              <thead><tr><th>Date</th><th>Reg #</th><th className="num-col">Gross</th><th className="num-col">Share %</th><th className="num-col">Profit</th><th>Status</th></tr></thead>
+              <tbody>
+                {(doctorPortal?.profit_ledger || []).map((lg: any) => (
+                  <tr key={lg.id}>
+                    <td>{formatDateTime(lg.created_at)}</td>
+                    <td>#{lg.registration_id}</td>
+                    <td className="num-col">{formatMoney(lg.gross_amount)}</td>
+                    <td className="num-col">{lg.share_pct}%</td>
+                    <td className="num-col"><strong>{formatMoney(lg.profit_amount)}</strong></td>
+                    <td><span className={`tag ${lg.status === 'Paid' ? 'green' : 'amber'}`}>{lg.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (activeSub === 'new') {
     return (

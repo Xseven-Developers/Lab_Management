@@ -34,6 +34,7 @@ def test_technical_admin_sees_tadmin(client: TestClient):
     me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).json()
     assert me["role_code"] == "tadmin"
     assert "tadmin" in me["permissions"]["admin"]
+    assert list(me["permissions"].keys()) == ["admin"]
 
 
 def test_center_isolation_gulberg(client: TestClient):
@@ -347,6 +348,139 @@ def test_msds_catalog_and_all_accounting_reports(client: TestClient):
     det = client.get(f"/api/v1/msds/tests/{tid}/detail", headers=headers).json()
     assert len(det["parameters"][0]["ranges"]) == 3
     assert len(det["interpretations"]) == 1
+
+
+def test_multi_lab_platform_controls(client: TestClient):
+    import uuid
+    tadmin_token = _login(client, "techadmin", "tech123")
+    th = {"Authorization": f"Bearer {tadmin_token}"}
+    suffix = uuid.uuid4().hex[:5].upper()
+    lab_code = f"CLAB{suffix}"
+    admin_uname = f"adm_{suffix.lower()}"
+
+    # 1. Non-tadmin cannot access platform lab creation
+    super_token = _login(client, "admin", "admin123")
+    forb = client.post(
+        "/api/v1/admin/platform/laboratories",
+        headers={"Authorization": f"Bearer {super_token}"},
+        json={"name": "Nope", "code": "NOPE", "admin_username": "x", "admin_full_name": "X", "admin_password": "x"},
+    )
+    assert forb.status_code == 403
+
+    # 2. Platform Admin creates a new client lab + admin login with quota max_collection_centers=1
+    cr = client.post(
+        "/api/v1/admin/platform/laboratories",
+        headers=th,
+        json={
+            "name": f"Client Lab {suffix}",
+            "code": lab_code,
+            "subscription_plan": "pro",
+            "admin_username": admin_uname,
+            "admin_full_name": "Client Super Admin",
+            "admin_password": "Client@123",
+            "max_collection_centers": "1",
+            "max_employees": "5",
+        },
+    )
+    assert cr.status_code == 200
+    new_lab_id = cr.json()["id"]
+
+    # 3. Client Lab Admin logs in and hits max_collection_centers=1 quota (MAIN already exists)
+    client_token = _login(client, admin_uname, "Client@123")
+    ch = {"Authorization": f"Bearer {client_token}"}
+    quota_err = client.post("/api/v1/admin/locations", headers=ch, json={"name": "Extra CC", "code": "EX1"})
+    assert quota_err.status_code == 403
+
+    # 4. Platform Admin inspects telemetry, controls, users, roles & updates user settings
+    labs = client.get("/api/v1/admin/platform/laboratories", headers=th).json()
+    found = next(l for l in labs if l["id"] == new_lab_id)
+    assert "samples_total" in found and found["users_total"] == 1
+
+    udata = client.get(f"/api/v1/admin/platform/laboratories/{new_lab_id}/users", headers=th).json()
+    target_uid = udata["users"][0]["id"]
+    up_user = client.patch(
+        f"/api/v1/admin/platform/users/{target_uid}",
+        headers=th,
+        json={"full_name": "Updated Client Admin", "location_id": 0, "is_active": True},
+    )
+    assert up_user.status_code == 200
+    udata2 = client.get(f"/api/v1/admin/platform/laboratories/{new_lab_id}/users", headers=th).json()
+    assert udata2["users"][0]["full_name"] == "Updated Client Admin"
+
+    susp = client.patch(f"/api/v1/admin/platform/laboratories/{new_lab_id}", headers=th, json={"status": "suspended"})
+    assert susp.status_code == 200
+
+    blocked_login = client.post("/api/v1/auth/login", json={"username": admin_uname, "password": "Client@123"})
+    assert blocked_login.status_code == 403
+
+
+def test_master_admin_8_menu_controls_and_locks(client: TestClient):
+    tadmin_token = _login(client, "techadmin", "tech123")
+    th = {"Authorization": f"Bearer {tadmin_token}"}
+
+    # 1. Master Overview & Global MSDS Master
+    ov = client.get("/api/v1/admin/platform/overview", headers=th)
+    assert ov.status_code == 200 and "total_labs" in ov.json()
+    msds = client.get("/api/v1/admin/platform/msds-master", headers=th)
+    assert msds.status_code == 200 and len(msds.json()) > 0
+
+    # 2. Module flags: disable 'qc' for lab 1, verify lab 1 super admin no longer sees 'qc' in /auth/me, then restore
+    mod_put = client.put("/api/v1/admin/platform/laboratories/1/modules", headers=th, json={"disabled_modules": ["qc"]})
+    assert mod_put.status_code == 200
+    super_token = _login(client, "admin", "admin123")
+    me_no_qc = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {super_token}"}).json()
+    assert "qc" not in me_no_qc["permissions"]
+    client.put("/api/v1/admin/platform/laboratories/1/modules", headers=th, json={"disabled_modules": []})
+
+    # 3. Lock engine: lock rule #1 from Master Admin, verify Lab Admin gets 403, then unlock
+    ctrls = client.get("/api/v1/admin/platform/laboratories/1/controls", headers=th).json()
+    rule0 = ctrls["rules"][0]
+    client.put("/api/v1/admin/platform/laboratories/1/controls", headers=th, json={"rules": [{"id": rule0["id"], "enabled": rule0["enabled"], "is_locked_by_master": True}]})
+    locked_res = client.put(f"/api/v1/admin/workflow-rules/{rule0['id']}?enabled={not rule0['enabled']}", headers={"Authorization": f"Bearer {super_token}"})
+    assert locked_res.status_code == 403
+    client.put("/api/v1/admin/platform/laboratories/1/controls", headers=th, json={"rules": [{"id": rule0["id"], "enabled": rule0["enabled"], "is_locked_by_master": False}]})
+
+    # 4. Hardware OS Agent pairing + heartbeat + Impersonate + Snapshot
+    ag = client.post("/api/v1/admin/platform/agents", headers=th, json={"lab_id": 1, "name": "Test Reception PC", "os_type": "Windows"})
+    assert ag.status_code == 200
+    hb = client.post("/api/v1/admin/platform/agents/heartbeat", json={"pairing_token": ag.json()["pairing_token"], "os_type": "Windows", "hostname": "WIN-LAB-01"})
+    assert hb.status_code == 200 and hb.json()["ok"] is True
+    client.delete(f"/api/v1/admin/platform/agents/{ag.json()['id']}", headers=th)
+
+    imp = client.post("/api/v1/admin/platform/laboratories/1/impersonate", headers=th)
+    assert imp.status_code == 200 and "access_token" in imp.json()
+    snap = client.get("/api/v1/admin/platform/laboratories/1/snapshot", headers=th)
+    assert snap.status_code == 200 and snap.json()["laboratory"]["id"] == 1
+
+
+def test_client_payments_doctor_portal_and_public_report(client: TestClient):
+    tadmin_token = _login(client, "techadmin", "tech123")
+    th = {"Authorization": f"Bearer {tadmin_token}"}
+
+    # 1. Record & list client lab payment
+    cp = client.post(
+        "/api/v1/admin/platform/client-payments",
+        headers=th,
+        json={"lab_id": 1, "amount": 25000, "payment_method": "Bank Transfer", "period_months": 1, "reference_no": "TXN-1001"},
+    )
+    assert cp.status_code == 200
+    cps = client.get("/api/v1/admin/platform/client-payments?lab_id=1", headers=th).json()
+    assert any(x["reference_no"] == "TXN-1001" for x in cps)
+    client.delete(f"/api/v1/admin/platform/client-payments/{cp.json()['id']}", headers=th)
+
+    # 2. Doctor Portal
+    doc_token = _login(client, "doctor", "doctor123")
+    dp = client.get("/api/v1/doctor/portal", headers={"Authorization": f"Bearer {doc_token}"})
+    assert dp.status_code == 200 and "summary" in dp.json()
+
+    # 3. Public Patient Report Portal (unauthenticated search by existing LAB number)
+    super_token = _login(client, "admin", "admin123")
+    pts = client.get("/api/v1/patients", headers={"Authorization": f"Bearer {super_token}"}).json()
+    if pts and pts[0].get("latest_lab_number"):
+        pub = client.get(f"/api/v1/public/report-status?q={pts[0]['latest_lab_number']}")
+        assert pub.status_code == 200
+        assert "overall_status" in pub.json() and "estimated_ready_at" in pub.json()
+
 
 
 

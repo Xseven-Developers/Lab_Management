@@ -53,6 +53,11 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+    if not user.role or user.role.code != "tadmin":
+        from app.db.models import Laboratory
+        lab = db.query(Laboratory).filter(Laboratory.id == user.lab_id).first()
+        if lab and lab.status != "active":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Laboratory subscription is suspended")
     return user
 
 
