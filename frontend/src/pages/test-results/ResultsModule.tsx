@@ -497,13 +497,15 @@ export const ResultsModule: React.FC = () => {
                       >
                         View Report
                       </button>
-                      <button
-                        type="button"
-                        className="small primary"
-                        onClick={() => apiDownload(`/reports/${r.id}/pdf`, `${r.report_number}.pdf`)}
-                      >
-                        <Download size={13} /> Download PDF
-                      </button>
+                      {user?.actions?.print_report !== false && (
+                        <button
+                          type="button"
+                          className="small primary"
+                          onClick={() => apiDownload(`/reports/${r.id}/pdf`, `${r.report_number}.pdf`)}
+                        >
+                          <Download size={13} /> Download PDF
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

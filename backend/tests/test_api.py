@@ -822,6 +822,67 @@ def test_collection_time_sample_lock_edited_payment_bills_and_dashboard_custom(c
     assert ccbill.status_code == 200 and "header" in ccbill.json() and "rows" in ccbill.json()
 
 
+def test_cc_roles_employee_cc_assignment_and_report_permissions(client: TestClient):
+    import uuid
+
+    super_token = _login(client, "admin", "admin123")
+    sh = {"Authorization": f"Bearer {super_token}"}
+    suffix = uuid.uuid4().hex[:5].lower()
+
+    # 1. Verify all 5 preset CC & report roles exist
+    roles_res = client.get("/api/v1/admin/roles", headers=sh).json()["roles"]
+    codes = {r["code"]: r for r in roles_res}
+    for req_code in ("cc_admin", "cc_reception", "report_viewer", "report_printer", "report_approver"):
+        assert req_code in codes, f"Missing preset role {req_code}"
+
+    locs = client.get("/api/v1/admin/locations", headers=sh).json()
+    cc2 = locs[1] if len(locs) > 1 else locs[0]
+
+    # 2. Create an employee login assigned to cc2 with Only Report View role
+    uname = f"emp_{suffix}"
+    cr = client.post(
+        "/api/v1/admin/users",
+        headers=sh,
+        json={
+            "username": uname,
+            "password": "Emp@123",
+            "full_name": f"Employee {suffix}",
+            "role_id": codes["report_viewer"]["id"],
+            "location_id": cc2["id"],
+        },
+    )
+    assert cr.status_code == 200, cr.text
+    uid = cr.json()["id"]
+
+    # 3. Log in as report_viewer -> print_report must be False & location_name matches cc2
+    etok = _login(client, uname, "Emp@123")
+    eme = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {etok}"}).json()
+    assert eme["location_id"] == cc2["id"] and eme["location_name"] == cc2["name"]
+    assert eme["actions"]["print_report"] is False
+
+    # 4. Update employee role to cc_reception and confirm print_report & registration isolation
+    up = client.put(
+        f"/api/v1/admin/users/{uid}",
+        headers=sh,
+        json={"role_id": codes["cc_reception"]["id"], "location_id": cc2["id"]},
+    )
+    assert up.status_code == 200
+    etok2 = _login(client, uname, "Emp@123")
+    eme2 = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {etok2}"}).json()
+    assert eme2["actions"]["print_report"] is True and eme2["actions"]["add_payment"] is True
+
+    # 5. Per-user permission override directly via Lab Admin endpoint
+    ov = client.put(
+        f"/api/v1/admin/users/{uid}/permissions",
+        headers=sh,
+        json={"allow": {"reports": ["analytics"]}, "deny": {}},
+    )
+    assert ov.status_code == 200
+    eme3 = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {etok2}"}).json()
+    assert "analytics" in eme3["permissions"].get("reports", [])
+
+
+
 
 
 

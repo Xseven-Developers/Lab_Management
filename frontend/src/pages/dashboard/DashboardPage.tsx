@@ -171,7 +171,7 @@ export const DashboardPage: React.FC = () => {
               </button>
             </div>
           )}
-          <button type="button" onClick={() => navigate('admin', 'workspace')} title="Configure dashboard cards in Admin">
+          <button type="button" onClick={() => setShowCardSettings(true)} title="Customize visible KPI cards on Dashboard">
             <SlidersHorizontal size={14} /> Card Settings
           </button>
           <button type="button" onClick={() => setShowFindPat(true)}>

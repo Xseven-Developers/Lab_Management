@@ -310,7 +310,7 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
           <span className={`tag ${priority === 'Urgent' ? 'red' : 'blue'}`}>{priority}</span>
           <span className="tag" style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border2)' }}>MR #: <strong>{nextMR}</strong></span>
           <span className="tag" style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border2)' }}>Lab #: <strong>{nextLab}</strong></span>
-          {user?.role_code === 'super' && locations.length > 0 ? (
+          {user?.role_code === 'super' && !user?.location_id && locations.length > 0 ? (
             <div style={{ minWidth: 210 }}>
               <SearchSelect
                 options={locations.map((loc) => ({ value: String(loc.id), label: `CC: ${loc.name} (${loc.code})` }))}
@@ -320,7 +320,9 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
               />
             </div>
           ) : (
-            <span className="tag blue">CC: {user?.location_name || 'Main Lab'}</span>
+            <span className="tag blue" title="Logged-in Collection Center (locked)">
+              CC: {locations.find((l) => String(l.id) === String(user?.location_id || regLocationId))?.name || user?.location_name || 'Main Lab'}
+            </span>
           )}
         </div>
         <div className="row" style={{ gap: 16 }}>

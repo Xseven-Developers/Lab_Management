@@ -85,17 +85,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const effectivePerms = getEffectivePermissions(user, previewRole);
   const hasAdminMenu = (effectivePerms['admin'] || []).length > 0;
   const visibleMenus = user.menu_catalog
-    .filter((m) => (effectivePerms[m.menu] || []).length > 0 && !(hasAdminMenu && m.menu === 'msds'))
-    .map((m) => {
-      if (m.menu === 'admin' && (effectivePerms['msds'] || []).length > 0) {
-        const msdsCat = user.menu_catalog.find((x) => x.menu === 'msds');
-        const msdsSubs = (msdsCat?.submenus || [])
-          .filter((s) => (effectivePerms['msds'] || []).includes(s.key))
-          .map((s) => ({ ...s, key: `msds:${s.key}`, label: `Test Settings: ${s.label}` }));
-        return { ...m, submenus: [...m.submenus, ...msdsSubs] };
-      }
-      return m;
-    });
+    .filter((m) => (effectivePerms[m.menu] || []).length > 0 && !(hasAdminMenu && m.menu === 'msds'));
 
   const activeMenuObj = user.menu_catalog.find((m) => m.menu === activeMenu);
   const activeSubObj = activeMenuObj?.submenus.find((s) => s.key === activeSub);

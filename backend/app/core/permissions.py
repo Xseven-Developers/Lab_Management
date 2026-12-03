@@ -198,6 +198,7 @@ def get_user_actions(db: Session, user: User) -> Dict[str, bool]:
             "approve_report": True,
             "return_result": True,
             "export_excel": True,
+            "print_report": True,
         }
     rows = (
         db.query(RolePermission)
@@ -210,14 +211,15 @@ def get_user_actions(db: Session, user: User) -> Dict[str, bool]:
     )
     actions = {r.action: True for r in rows}
     return {
-        "add_payment": actions.get("add_payment", role_code in ("cashier", "accountant")),
+        "add_payment": actions.get("add_payment", role_code in ("cashier", "accountant", "cc_admin", "cc_reception")),
         "edit_payment": actions.get("edit_payment", False),
         "delete_payment": actions.get("delete_payment", False),
-        "edit_result": actions.get("edit_result", role_code in ("tech", "patho")),
-        "verify_result": actions.get("verify_result", role_code in ("tech", "patho")),
-        "approve_report": actions.get("approve_report", role_code == "patho"),
-        "return_result": actions.get("return_result", role_code in ("tech", "patho")),
-        "export_excel": actions.get("export_excel", True),
+        "edit_result": actions.get("edit_result", role_code in ("tech", "patho", "cc_admin")),
+        "verify_result": actions.get("verify_result", role_code in ("tech", "patho", "cc_admin")),
+        "approve_report": actions.get("approve_report", role_code in ("patho", "report_approver", "cc_admin")),
+        "return_result": actions.get("return_result", role_code in ("tech", "patho", "report_approver")),
+        "export_excel": actions.get("export_excel", role_code not in ("report_viewer",)),
+        "print_report": actions.get("print_report", role_code not in ("report_viewer",)),
     }
 
 

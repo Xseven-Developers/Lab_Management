@@ -115,8 +115,15 @@ def create_location(payload: LocationCreate, user: User = Depends(require_admin)
 @router.get("/users")
 def list_users(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     users = db.query(User).filter(User.lab_id == user.lab_id).all()
-    return [
-        {
+    out = []
+    for u in users:
+        cp = {"allow": {}, "deny": {}}
+        if getattr(u, "custom_permissions_json", None):
+            try:
+                cp = json.loads(u.custom_permissions_json)
+            except Exception:
+                pass
+        out.append({
             "id": u.id,
             "username": u.username,
             "full_name": u.full_name,
@@ -126,10 +133,10 @@ def list_users(user: User = Depends(get_current_user), db: Session = Depends(get
             "location_id": u.location_id,
             "location_name": u.location.name if u.location else "All Centers",
             "is_active": u.is_active,
+            "custom_permissions": cp,
             "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
-        }
-        for u in users
-    ]
+        })
+    return out
 
 
 class UserCreate(BaseModel):
@@ -198,8 +205,148 @@ def reset_user_password(
     return {"reset": True}
 
 
+PRESET_LAB_ROLES = [
+    (
+        "cc_admin",
+        "CC Admin",
+        {
+            "dashboard": ["overview"],
+            "patient": ["list", "new", "doctors"],
+            "samples": ["tracking", "home", "labels"],
+            "results": ["entry", "critical", "patient-reports"],
+            "accounting": ["invoices", "payments"],
+            "reports": ["templates", "online"],
+        },
+        {"add_payment": True, "edit_result": True, "approve_report": True, "export_excel": True, "print_report": True},
+    ),
+    (
+        "cc_reception",
+        "CC Receptionist",
+        {
+            "dashboard": ["overview"],
+            "patient": ["list", "new", "doctors"],
+            "samples": ["tracking", "home", "labels"],
+            "results": ["patient-reports"],
+            "accounting": ["invoices", "payments"],
+            "reports": ["online"],
+        },
+        {"add_payment": True, "export_excel": True, "print_report": True},
+    ),
+    (
+        "report_viewer",
+        "Only Report View",
+        {
+            "dashboard": ["overview"],
+            "results": ["patient-reports"],
+            "reports": ["online"],
+        },
+        {},
+    ),
+    (
+        "report_printer",
+        "Only Report Printing",
+        {
+            "dashboard": ["overview"],
+            "results": ["patient-reports"],
+            "reports": ["templates", "online"],
+        },
+        {"export_excel": True, "print_report": True},
+    ),
+    (
+        "report_approver",
+        "Only Report Approval",
+        {
+            "dashboard": ["overview"],
+            "results": ["entry", "critical", "patient-reports"],
+        },
+        {"approve_report": True, "return_result": True, "print_report": True},
+    ),
+]
+
+
+def _ensure_preset_roles(db: Session, lab_id: int):
+    added = False
+    existing_codes = {r.code for r in db.query(Role).filter(Role.lab_id == lab_id).all()}
+    for rcode, rname, perms_dict, acts_dict in PRESET_LAB_ROLES:
+        if rcode in existing_codes:
+            continue
+        r = Role(lab_id=lab_id, code=rcode, name=rname, is_system=True)
+        db.add(r)
+        db.flush()
+        for mkey, subs in perms_dict.items():
+            for sk in subs:
+                db.add(RolePermission(role_id=r.id, menu_key=mkey, submenu_key=sk, action="view", allowed=True))
+        for akey, aval in acts_dict.items():
+            if aval:
+                db.add(RolePermission(role_id=r.id, menu_key="_actions", submenu_key="_actions", action=akey, allowed=True))
+        added = True
+    if added:
+        db.commit()
+
+
+class UserUpdateIn(BaseModel):
+    full_name: Optional[str] = None
+    role_id: Optional[int] = None
+    location_id: Optional[int] = None  # 0 or None clears CC assignment
+    is_active: Optional[bool] = None
+
+
+@router.put("/users/{target_user_id}")
+def update_lab_user(
+    target_user_id: int,
+    payload: UserUpdateIn,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    u = db.query(User).filter(User.id == target_user_id, User.lab_id == user.lab_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    if payload.full_name is not None and payload.full_name.strip():
+        u.full_name = payload.full_name.strip()
+    if payload.role_id is not None:
+        role = db.query(Role).filter(Role.id == payload.role_id, Role.lab_id == user.lab_id).first()
+        if not role:
+            raise HTTPException(status_code=404, detail="Role not found")
+        u.role_id = role.id
+    if payload.location_id is not None:
+        if payload.location_id == 0:
+            u.location_id = None
+        else:
+            loc = db.query(Location).filter(Location.id == payload.location_id, Location.lab_id == user.lab_id).first()
+            if not loc:
+                raise HTTPException(status_code=404, detail="Collection center not found")
+            u.location_id = loc.id
+    if payload.is_active is not None:
+        u.is_active = payload.is_active
+    write_audit(db, user, "UPDATE_USER", "user", u.username, new_value=f"role={u.role_id},loc={u.location_id}")
+    db.commit()
+    return {"updated": True, "id": u.id, "role_id": u.role_id, "location_id": u.location_id}
+
+
+class UserPermsOverrideIn(BaseModel):
+    allow: dict = {}
+    deny: dict = {}
+
+
+@router.put("/users/{target_user_id}/permissions")
+def update_lab_user_permissions(
+    target_user_id: int,
+    payload: UserPermsOverrideIn,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    u = db.query(User).filter(User.id == target_user_id, User.lab_id == user.lab_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    u.custom_permissions_json = json.dumps({"allow": payload.allow or {}, "deny": payload.deny or {}})
+    write_audit(db, user, "UPDATE_USER_PERMS", "user", u.username)
+    db.commit()
+    return {"updated": True, "id": u.id}
+
+
 @router.get("/roles")
 def list_roles(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _ensure_preset_roles(db, user.lab_id)
     roles = db.query(Role).filter(Role.lab_id == user.lab_id).all()
     out = []
     for r in roles:

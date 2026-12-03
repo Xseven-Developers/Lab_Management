@@ -4,7 +4,44 @@ import { useAppStore } from '../../store/useAppStore';
 import { formatMoney } from '../../utils/lab';
 
 export const MSDSModule: React.FC = () => {
-  const { activeSub, showToast } = useAppStore();
+  const { activeSub, navigate, showToast } = useAppStore();
+  const renderTestSettingsTabs = () => (
+    <div className="panel between" style={{ padding: '10px 14px', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <button type="button" className="small" onClick={() => navigate('admin', 'test-settings')}>
+          ← Clinical Controls
+        </button>
+        <button
+          type="button"
+          className={`small ${activeSub === 'tests' || activeSub === 'catalog' ? 'primary' : ''}`}
+          onClick={() => navigate('msds', 'tests')}
+        >
+          1. Test Catalog
+        </button>
+        <button
+          type="button"
+          className={`small ${activeSub === 'parameters' || activeSub === 'normal-values' ? 'primary' : ''}`}
+          onClick={() => navigate('msds', 'parameters')}
+        >
+          2. Parameters &amp; Ranges
+        </button>
+        <button
+          type="button"
+          className={`small ${activeSub === 'normal-values' ? 'primary' : ''}`}
+          onClick={() => navigate('msds', 'normal-values')}
+        >
+          Normal Values Matrix
+        </button>
+        <button
+          type="button"
+          className={`small ${activeSub === 'interpretations' ? 'primary' : ''}`}
+          onClick={() => navigate('msds', 'interpretations')}
+        >
+          3. Clinical Interpretations
+        </button>
+      </div>
+    </div>
+  );
   const [tests, setTests] = useState<any[]>([]);
   const [params, setParams] = useState<any[]>([]);
   const [normals, setNormals] = useState<any[]>([]);
@@ -127,6 +164,7 @@ export const MSDSModule: React.FC = () => {
   if (activeSub === 'parameters') {
     return (
       <div>
+        {renderTestSettingsTabs()}
         <div className="between" style={{ marginBottom: 12 }}>
           <div>
             <h1 style={{ margin: 0 }}>Parameters</h1>
@@ -265,6 +303,7 @@ export const MSDSModule: React.FC = () => {
     });
     return (
       <div>
+        {renderTestSettingsTabs()}
         <h1>Normal Values & Critical Limits</h1>
         <div className="sub">Search and filter age-wise and sex-wise reference ranges driving automatic H/L/CH/CL flags</div>
         <div className="panel" style={{ padding: 12 }}>
@@ -370,6 +409,7 @@ export const MSDSModule: React.FC = () => {
   if (activeSub === 'interpretations') {
     return (
       <div>
+        {renderTestSettingsTabs()}
         <div className="between" style={{ marginBottom: 12 }}>
           <div>
             <h1 style={{ margin: 0 }}>Interpretations</h1>
@@ -576,6 +616,7 @@ export const MSDSModule: React.FC = () => {
 
   return (
     <div>
+      {renderTestSettingsTabs()}
       <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
         <div>
           <h1 style={{ margin: 0 }}>Tests &amp; Parameters Catalog</h1>

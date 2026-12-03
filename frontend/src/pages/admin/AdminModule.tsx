@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
-import { formatDateTime } from '../../utils/lab';
+import { formatDateTime, formatMoney } from '../../utils/lab';
 
 export const AdminModule: React.FC = () => {
   const { activeSub, showToast, startImpersonation, navigate } = useAppStore();
@@ -378,20 +378,34 @@ export const AdminModule: React.FC = () => {
             + Create New Role
           </button>
         </div>
-        <div className="row" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 6 }}>
-          {rolesData.roles.map((r: any) => (
-            <button
-              key={r.id}
-              type="button"
-              className={selectedRole?.id === r.id ? 'primary' : ''}
-              onClick={() => {
-                setSelectedRole(r);
-                setLabUserOverrideId('');
-              }}
-            >
-              {r.name} ({r.code})
-            </button>
-          ))}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 10, marginBottom: 14 }}>
+          {rolesData.roles.map((r: any) => {
+            const empCount = users.filter((u) => u.role_id === r.id).length;
+            const isSel = selectedRole?.id === r.id;
+            return (
+              <div
+                key={r.id}
+                className="panel"
+                onClick={() => {
+                  setSelectedRole(r);
+                  setLabUserOverrideId('');
+                }}
+                style={{
+                  marginBottom: 0,
+                  padding: '12px 14px',
+                  cursor: 'pointer',
+                  border: isSel ? '2px solid var(--accent)' : '1px solid var(--border)',
+                  background: isSel ? 'var(--accent-bg)' : 'var(--surface)',
+                }}
+              >
+                <div className="between" style={{ marginBottom: 4 }}>
+                  <strong style={{ fontSize: 13.5 }}>{r.name}</strong>
+                  <span className={`tag ${isSel ? 'blue' : ''}`}>{empCount} users</span>
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Code: <code>{r.code}</code></div>
+              </div>
+            );
+          })}
         </div>
 
         {selectedRole && (
@@ -467,9 +481,9 @@ export const AdminModule: React.FC = () => {
                   { key: 'edit_payment', label: 'Edit Payments' },
                   { key: 'delete_payment', label: 'Delete Payments' },
                   { key: 'edit_result', label: 'Edit Results' },
-                  { key: 'verify_result', label: 'Verify Results' },
                   { key: 'approve_report', label: 'Approve & Release Reports' },
                   { key: 'return_result', label: 'Return for Correction' },
+                  { key: 'print_report', label: 'Print & Download Reports' },
                 ].map((act) => (
                   <label key={act.key} className="row" style={{ gap: 4, cursor: 'pointer' }}>
                     <input
@@ -3018,6 +3032,61 @@ export const AdminModule: React.FC = () => {
           </button>
         </div>
 
+        {/* 3 Prominent Test Settings Navigation Cards */}
+        <div className="grid3" style={{ gap: 14, marginBottom: 16 }}>
+          <div
+            className="panel"
+            style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid var(--accent)' }}
+            onClick={() => navigate('msds', 'tests')}
+          >
+            <div className="between" style={{ marginBottom: 6 }}>
+              <strong style={{ fontSize: 15 }}>1. Test Catalog &amp; Rates</strong>
+              <span className="tag blue">Open →</span>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+              Add/edit lab tests, categories, TAT hours, base rates, report templates &amp; Excel import/export.
+            </div>
+          </div>
+          <div
+            className="panel"
+            style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid #0ea5e9' }}
+            onClick={() => navigate('msds', 'parameters')}
+          >
+            <div className="between" style={{ marginBottom: 6 }}>
+              <strong style={{ fontSize: 15 }}>2. Parameters &amp; Normal Values</strong>
+              <span className="tag blue">Open →</span>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+              Configure test parameters, formulas, units, age/sex reference ranges &amp; critical H/L limits.
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="small"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate('msds', 'normal-values');
+                }}
+              >
+                Open Normal Values Matrix
+              </button>
+            </div>
+          </div>
+          <div
+            className="panel"
+            style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid #10b981' }}
+            onClick={() => navigate('msds', 'interpretations')}
+          >
+            <div className="between" style={{ marginBottom: 6 }}>
+              <strong style={{ fontSize: 15 }}>3. Clinical Interpretations</strong>
+              <span className="tag green">Open →</span>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+              Manage condition-based clinical interpretation remarks &amp; report footer notes.
+            </div>
+          </div>
+        </div>
+
         <div className="grid3" style={{ gap: 14, marginBottom: 14 }}>
           <div className="panel" style={{ marginBottom: 0 }}>
             <h3 style={{ marginTop: 0 }}>1. Result Entry &amp; Validation</h3>
@@ -3152,12 +3221,9 @@ export const AdminModule: React.FC = () => {
         </div>
 
         <div className="panel">
-          <h3 style={{ marginTop: 0 }}>4. Quick Access to Test Catalog, Parameters &amp; Stock Mapping</h3>
+          <h3 style={{ marginTop: 0 }}>4. Test-Wise Stock Consumption Link</h3>
           <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" onClick={() => navigate('msds', 'catalog')}>Manage Test Catalog</button>
-            <button type="button" onClick={() => navigate('msds', 'parameters')}>Parameters &amp; Age/Sex Ranges</button>
-            <button type="button" onClick={() => navigate('msds', 'interpretations')}>Clinical Interpretations</button>
-            <button type="button" onClick={() => navigate('stock', 'test-wise')}>Test-Wise Stock Consumption</button>
+            <button type="button" onClick={() => navigate('stock', 'test-wise')}>Open Test-Wise Stock Consumption Mapping →</button>
           </div>
         </div>
       </div>
@@ -3346,135 +3412,275 @@ export const AdminModule: React.FC = () => {
     );
   }
 
-  // Default: Centers & Logins
+  // Default: Centers, Employees & CC Logins
   return (
     <div>
-      <h1>Collection Centers &amp; Logins</h1>
-      <div className="sub">Unified locations with exclusive collection-center logins</div>
-      <div className="panel">
-        <h2>Locations & CC Security Deposit ({locations.length})</h2>
-        <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
-          If a Collection Center's payable exceeds its Security Amount, the center is automatically disabled. Leave Security blank for unlimited.
+      <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+        <div>
+          <h1 style={{ margin: 0 }}>Collection Centers, Employees &amp; CC Logins</h1>
+          <div className="sub" style={{ marginBottom: 0 }}>Manage CCs, assign employees to CCs, create CC/employee logins &amp; control access</div>
         </div>
-        <table>
-          <thead><tr><th>Code</th><th>Center Name</th><th>Payment Type</th><th className="num-col">Payable</th><th className="num-col">Security (Blank = Unlimited)</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody>
-            {locations.map((l) => (
-              <tr key={l.id}>
-                <td><strong>{l.code}</strong></td>
-                <td>{l.name}</td>
-                <td>
-                  <select
-                    value={l.payment_type}
-                    onChange={async (e) => {
-                      await apiFetch(`/admin/locations/${l.id}`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({ payment_type: e.target.value, security_amount: l.security_amount, is_active: l.is_active }),
-                      });
-                      showToast(`Payment type updated for ${l.name}`);
-                      loadCentersAndUsers();
-                    }}
-                    style={{ minHeight: 30, fontSize: 12 }}
-                  >
-                    <option>Main Lab</option>
-                    <option>Lab Owned (With Bill)</option>
-                    <option>Lab Owned (Without Bill)</option>
-                    <option>Cash</option>
-                    <option>Credit</option>
-                  </select>
-                </td>
-                <td className="num-col">{l.outstanding ?? 0}</td>
-                <td className="num-col">{l.security_amount !== null && l.security_amount !== undefined ? l.security_amount : 'Unlimited'}</td>
-                <td><span className={`tag ${l.is_active ? 'green' : 'crit'}`}>{l.is_active ? 'Active' : 'Disabled'}</span></td>
-                <td>
-                  <div className="row">
-                    {!l.is_main && (
-                      <button
-                        type="button"
-                        className="small"
-                        onClick={() =>
-                          setSecurityModal({
-                            id: l.id,
-                            name: l.name,
-                            amount: l.security_amount !== null && l.security_amount !== undefined ? String(l.security_amount) : '',
-                          })
-                        }
-                      >
-                        Set Security
-                      </button>
-                    )}
-                    {!l.is_main && (
-                      <button
-                        type="button"
-                        className={`small ${l.is_active ? 'danger' : 'primary'}`}
-                        onClick={async () => {
-                          await apiFetch(`/admin/locations/${l.id}`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({ security_amount: l.security_amount, is_active: !l.is_active }),
-                          });
-                          showToast(`${l.name} ${l.is_active ? 'disabled' : 'activated'}`);
-                          loadCentersAndUsers();
-                        }}
-                      >
-                        {l.is_active ? 'Disable' : 'Activate'}
-                      </button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="panel">
-        <div className="between" style={{ marginBottom: 10 }}>
-          <h2 style={{ margin: 0 }}>Assigned Logins & User-wise Security ({users.length})</h2>
-          <button type="button" className="small primary" onClick={() => setShowNewUser(true)}>
-            + New User / Center Login
+        <div className="row" style={{ gap: 8 }}>
+          <button type="button" onClick={() => navigate('admin', 'users')}>
+            Roles &amp; Permissions Matrix →
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              const ccRole = rolesData.roles.find((r: any) => r.code === 'cc_admin') || rolesData.roles.find((r: any) => r.code === 'cc_reception') || rolesData.roles[0];
+              if (ccRole) setURoleId(String(ccRole.id));
+              setULocId(locations[0]?.id ? String(locations[0].id) : '');
+              setShowNewUser(true);
+            }}
+          >
+            + Add Employee / CC Login
           </button>
         </div>
-        <table>
-          <thead><tr><th>Username</th><th>Full Name</th><th>Role</th><th>CC Scope</th><th>Status</th><th>Last Login</th><th>Security Controls</th></tr></thead>
-          <tbody>
-            {users.map((u) => (
-              <tr key={u.id}>
-                <td><code>{u.username}</code></td>
-                <td><strong>{u.full_name}</strong></td>
-                <td>{u.role_name}</td>
-                <td><span className="tag blue">{u.location_name}</span></td>
-                <td><span className={`tag ${u.is_active ? 'green' : 'crit'}`}>{u.is_active ? 'Active' : 'Inactive'}</span></td>
-                <td>{formatDateTime(u.last_login_at)}</td>
-                <td>
-                  <div className="row">
+      </div>
+
+      {/* Collection Centers Card Grid */}
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+          <h2 style={{ margin: 0 }}>Collection Centers &amp; Security Limits ({locations.length})</h2>
+          <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+            Leave Security blank for unlimited. Payable exceeding Security auto-disables the CC.
+          </span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 12 }}>
+          {locations.map((l) => {
+            const staffCount = users.filter((u) => u.location_id === l.id).length;
+            return (
+              <div
+                key={l.id}
+                style={{
+                  border: '1px solid var(--border2)',
+                  borderRadius: 10,
+                  padding: 14,
+                  background: 'var(--surface2)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div className="between">
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14.5 }}>{l.name}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Code: <code>{l.code}</code> · {staffCount} assigned login(s)</div>
+                  </div>
+                  <span className={`tag ${l.is_active ? 'green' : 'crit'}`}>{l.is_active ? 'Active' : 'Disabled'}</span>
+                </div>
+                <div className="grid2" style={{ gap: 8, fontSize: 12 }}>
+                  <div>
+                    <span style={{ color: 'var(--muted)', display: 'block', fontSize: 11 }}>Payable</span>
+                    <strong>{formatMoney(l.outstanding ?? 0)}</strong>
+                  </div>
+                  <div>
+                    <span style={{ color: 'var(--muted)', display: 'block', fontSize: 11 }}>Security Limit</span>
+                    <strong>{l.security_amount !== null && l.security_amount !== undefined ? formatMoney(l.security_amount) : 'Unlimited'}</strong>
+                  </div>
+                </div>
+                <select
+                  value={l.payment_type}
+                  onChange={async (e) => {
+                    await apiFetch(`/admin/locations/${l.id}`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ payment_type: e.target.value, security_amount: l.security_amount, is_active: l.is_active }),
+                    });
+                    showToast(`Payment type updated for ${l.name}`);
+                    loadCentersAndUsers();
+                  }}
+                  style={{ minHeight: 30, fontSize: 12, width: '100%' }}
+                >
+                  <option>Main Lab</option>
+                  <option>Lab Owned (With Bill)</option>
+                  <option>Lab Owned (Without Bill)</option>
+                  <option>Cash</option>
+                  <option>Credit</option>
+                </select>
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="small primary"
+                    onClick={() => {
+                      const ccRole = rolesData.roles.find((r: any) => r.code === 'cc_admin') || rolesData.roles.find((r: any) => r.code === 'cc_reception') || rolesData.roles[0];
+                      if (ccRole) setURoleId(String(ccRole.id));
+                      setULocId(String(l.id));
+                      setShowNewUser(true);
+                    }}
+                  >
+                    + Create CC Login
+                  </button>
+                  {!l.is_main && (
                     <button
                       type="button"
                       className="small"
-                      onClick={() => setResetPassModal({ id: u.id, username: u.username, password: '' })}
+                      onClick={() =>
+                        setSecurityModal({
+                          id: l.id,
+                          name: l.name,
+                          amount: l.security_amount !== null && l.security_amount !== undefined ? String(l.security_amount) : '',
+                        })
+                      }
                     >
-                      Reset Password
+                      Set Security
                     </button>
+                  )}
+                  {!l.is_main && (
                     <button
                       type="button"
-                      className={`small ${u.is_active ? 'danger' : 'primary'}`}
+                      className={`small ${l.is_active ? 'danger' : 'primary'}`}
                       onClick={async () => {
-                        try {
-                          await apiFetch(`/admin/users/${u.id}/toggle-active`, { method: 'POST' });
-                          showToast(`Updated ${u.username} status`);
-                          loadCentersAndUsers();
-                        } catch (err: any) {
-                          showToast(err.message);
-                        }
+                        await apiFetch(`/admin/locations/${l.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ security_amount: l.security_amount, is_active: !l.is_active }),
+                        });
+                        showToast(`${l.name} ${l.is_active ? 'disabled' : 'activated'}`);
+                        loadCentersAndUsers();
                       }}
                     >
-                      {u.is_active ? 'Deactivate' : 'Activate'}
+                      {l.is_active ? 'Disable' : 'Activate'}
                     </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Employees & CC Logins Cards Grid */}
+      <div className="panel">
+        <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h2 style={{ margin: 0 }}>Employees, Work CC Assignment &amp; Access ({users.length})</h2>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Assign each employee to a Collection Center and control their Role or custom menu access</div>
+          </div>
+          <button type="button" className="small primary" onClick={() => setShowNewUser(true)}>
+            + Add Employee &amp; Assign CC
+          </button>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 12 }}>
+          {users.map((u) => (
+            <div
+              key={u.id}
+              style={{
+                border: '1px solid var(--border2)',
+                borderRadius: 10,
+                padding: 14,
+                background: 'var(--surface2)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div className="between">
+                <div className="row" style={{ gap: 10 }}>
+                  <div
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: '50%',
+                      background: 'var(--accent)',
+                      color: '#fff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 700,
+                      fontSize: 13,
+                    }}
+                  >
+                    {(u.full_name || u.username || 'U').slice(0, 2).toUpperCase()}
                   </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>{u.full_name}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}><code>@{u.username}</code> · {formatDateTime(u.last_login_at)}</div>
+                  </div>
+                </div>
+                <span className={`tag ${u.is_active ? 'green' : 'crit'}`}>{u.is_active ? 'Active' : 'Inactive'}</span>
+              </div>
+
+              <div className="grid2" style={{ gap: 8 }}>
+                <div>
+                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>Role</label>
+                  <select
+                    value={String(u.role_id || '')}
+                    onChange={async (e) => {
+                      await apiFetch(`/admin/users/${u.id}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ role_id: Number(e.target.value) }),
+                      });
+                      showToast(`Updated role for ${u.full_name}`);
+                      loadCentersAndUsers();
+                    }}
+                    style={{ width: '100%', minHeight: 30, fontSize: 12 }}
+                  >
+                    {rolesData.roles.map((r: any) => (
+                      <option key={r.id} value={String(r.id)}>{r.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>Assigned Work CC</label>
+                  <select
+                    value={u.location_id ? String(u.location_id) : '0'}
+                    onChange={async (e) => {
+                      await apiFetch(`/admin/users/${u.id}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ location_id: Number(e.target.value) }),
+                      });
+                      showToast(`Assigned ${u.full_name} to new CC`);
+                      loadCentersAndUsers();
+                    }}
+                    style={{ width: '100%', minHeight: 30, fontSize: 12 }}
+                  >
+                    <option value="0">All Centers (Lab-Wide)</option>
+                    {locations.map((l) => (
+                      <option key={l.id} value={String(l.id)}>{l.name} ({l.code})</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => {
+                    const roleObj = rolesData.roles.find((r: any) => r.id === u.role_id);
+                    if (roleObj) setSelectedRole(roleObj);
+                    setLabUserOverrideId(String(u.id));
+                    navigate('admin', 'users');
+                  }}
+                >
+                  Control Access
+                </button>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => setResetPassModal({ id: u.id, username: u.username, password: '' })}
+                >
+                  Reset Password
+                </button>
+                <button
+                  type="button"
+                  className={`small ${u.is_active ? 'danger' : 'primary'}`}
+                  onClick={async () => {
+                    try {
+                      await apiFetch(`/admin/users/${u.id}/toggle-active`, { method: 'POST' });
+                      showToast(`Updated ${u.username} status`);
+                      loadCentersAndUsers();
+                    } catch (err: any) {
+                      showToast(err.message);
+                    }
+                  }}
+                >
+                  {u.is_active ? 'Deactivate' : 'Activate'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
       {showNewUser && (
