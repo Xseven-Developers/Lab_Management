@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { apiFetch, apiUpload } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { TestSearchAdd, TestOption } from '../../components/ui/TestSearchAdd';
+import { SearchSelect } from '../../components/ui/SearchSelect';
 import { formatMoney } from '../../utils/lab';
 
 interface Props {
@@ -41,9 +42,15 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
   const [patientType, setPatientType] = useState<'Self' | 'Panel' | 'Doctor Referral'>('Self');
   const [doctorId, setDoctorId] = useState<string>('');
   const [panelId, setPanelId] = useState<string>('');
+  const [panelRateListId, setPanelRateListId] = useState<string>('');
   const [priority, setPriority] = useState<'Routine' | 'Urgent'>('Routine');
   const [collectionType, setCollectionType] = useState<'In Lab' | 'Home Collection'>('In Lab');
   const [sampleCollectedNow, setSampleCollectedNow] = useState<boolean>(false);
+  const [collectionTime, setCollectionTime] = useState<string>(() => {
+    const d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  });
 
   // Tests & Payment
   const [selectedTests, setSelectedTests] = useState<TestOption[]>([]);
@@ -59,8 +66,10 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
     try { return JSON.parse(localStorage.getItem('offline_reg_queue') || '[]'); } catch { return []; }
   });
   const [saving, setSaving] = useState(false);
-  const [nextMR, setNextMR] = useState('MR-Next');
-  const [nextLab, setNextLab] = useState('LAB-Next');
+  const [nextMR, setNextMR] = useState('MR-Current');
+  const [nextLab, setNextLab] = useState('LAB-Current');
+  const [locations, setLocations] = useState<any[]>([]);
+  const [regLocationId, setRegLocationId] = useState<string>(user?.location_id ? String(user.location_id) : '');
 
   useEffect(() => {
     Promise.all([
@@ -70,11 +79,14 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
       apiFetch<any[]>('/admin/registration-fields'),
       apiFetch<any[]>('/packages').catch(() => []),
       apiFetch<any[]>('/admin/numbering').catch(() => []),
-    ]).then(([t, d, p, f, pkgs, nums]) => {
+      apiFetch<any[]>('/admin/locations').catch(() => []),
+    ]).then(([t, d, p, f, pkgs, nums, locs]) => {
       setTests(t);
       setDoctors(d);
       setPanels(p);
       setPackages(pkgs || []);
+      setLocations(locs || []);
+      if (!regLocationId && user?.location_id) setRegLocationId(String(user.location_id));
       const fmap: Record<string, string> = {};
       f.forEach((x) => (fmap[x.field_key] = x.visibility));
       setFields(fmap);
@@ -230,10 +242,13 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
       ticket_image_url: ticketUrl || null,
       doctor_id: doctorId ? Number(doctorId) : null,
       panel_id: patientType === 'Panel' && panelId ? Number(panelId) : null,
+      panel_rate_list_id: patientType === 'Panel' && panelRateListId ? Number(panelRateListId) : null,
       patient_type: patientType,
       priority,
       collection_type: collectionType,
       sample_collected_now: sampleCollectedNow,
+      collected_at: collectionTime || null,
+      location_id: regLocationId ? Number(regLocationId) : null,
       test_ids: selectedTests.map((t) => t.id),
       discount_type: 'amount',
       discount_value: discAmt,
@@ -276,21 +291,37 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
           <button type="button" className="small primary" onClick={syncOfflineQueue}>Sync Offline Queue</button>
         </div>
       )}
-      {/* Live Summary Strip */}
+      {/* Live Summary Strip — fixed/sticky on scroll */}
       <div
         className="between"
         style={{
+          position: 'sticky',
+          top: 54,
+          zIndex: 30,
           background: 'var(--accent-bg)',
           border: '1px solid var(--border)',
           borderRadius: 8,
           padding: '10px 14px',
+          boxShadow: '0 4px 12px rgba(15, 23, 42, 0.08)',
         }}
       >
-        <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <strong>{name || 'New Patient'}</strong> · {selectedTests.length} test(s) ·{' '}
           <span className={`tag ${priority === 'Urgent' ? 'red' : 'blue'}`}>{priority}</span>
-          <span className="tag" style={{ background: '#fff', border: '1px solid var(--border)' }}>Next MR: <strong>{nextMR}</strong></span>
-          <span className="tag" style={{ background: '#fff', border: '1px solid var(--border)' }}>Next Lab No: <strong>{nextLab}</strong></span>
+          <span className="tag" style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border2)' }}>MR #: <strong>{nextMR}</strong></span>
+          <span className="tag" style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border2)' }}>Lab #: <strong>{nextLab}</strong></span>
+          {user?.role_code === 'super' && locations.length > 0 ? (
+            <div style={{ minWidth: 210 }}>
+              <SearchSelect
+                options={locations.map((loc) => ({ value: String(loc.id), label: `CC: ${loc.name} (${loc.code})` }))}
+                value={regLocationId}
+                onChange={(val) => setRegLocationId(val)}
+                placeholder="Select Collection Center..."
+              />
+            </div>
+          ) : (
+            <span className="tag blue">CC: {user?.location_name || 'Main Lab'}</span>
+          )}
         </div>
         <div className="row" style={{ gap: 16 }}>
           <span>Subtotal: <strong>{formatMoney(subtotal)}</strong></span>
@@ -485,24 +516,73 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
           </div>
           <div>
             <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Referring Doctor</label>
-            <select value={doctorId} onChange={(e) => setDoctorId(e.target.value)} style={{ width: '100%' }}>
-              <option value="">Walk-in / Self</option>
-              {doctors.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
+            <SearchSelect
+              value={doctorId}
+              onChange={(v) => setDoctorId(v)}
+              placeholder="Type doctor name..."
+              emptyLabel="Walk-in / Self"
+              options={doctors.map((d) => ({ value: String(d.id), label: d.name, sub: d.specialization || '' }))}
+            />
           </div>
-          {patientType === 'Panel' && (
-            <div>
-              <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Panel</label>
-              <select value={panelId} onChange={(e) => setPanelId(e.target.value)} style={{ width: '100%' }}>
-                <option value="">Select Panel</option>
-                {panels.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-            </div>
-          )}
+          {patientType === 'Panel' && (() => {
+            const selPanel = panels.find((p) => String(p.id) === panelId);
+            const pRateLists = selPanel?.rate_lists || [];
+            return (
+              <>
+                <div>
+                  <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Panel</label>
+                  <SearchSelect
+                    value={panelId}
+                    onChange={(v) => {
+                      setPanelId(v);
+                      setPanelRateListId('');
+                      const found = panels.find((p) => String(p.id) === v);
+                      const pct = Number(found?.discount_pct || 0);
+                      if (pct > 0) {
+                        setDiscType('percent');
+                        setDiscValue(String(pct));
+                        setPaidAmount(String(calcTotalFor(selectedTests, appliedPackage, 'percent', String(pct))));
+                      }
+                    }}
+                    placeholder="Type panel name..."
+                    emptyLabel="Select Panel"
+                    options={panels.map((p) => ({
+                      value: String(p.id),
+                      label: p.name,
+                      sub: p.discount_pct ? `${p.discount_pct}% disc` : p.code,
+                    }))}
+                  />
+                </div>
+                {pRateLists.length > 0 && (
+                  <div>
+                    <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Panel Rate List</label>
+                    <select
+                      value={panelRateListId}
+                      onChange={(e) => {
+                        const rlid = e.target.value;
+                        setPanelRateListId(rlid);
+                        const rl = pRateLists.find((x: any) => String(x.id) === rlid);
+                        const pct = Number(rl?.discount_pct || selPanel?.discount_pct || 0);
+                        if (pct > 0) {
+                          setDiscType('percent');
+                          setDiscValue(String(pct));
+                          setPaidAmount(String(calcTotalFor(selectedTests, appliedPackage, 'percent', String(pct))));
+                        }
+                      }}
+                      style={{ width: '100%' }}
+                    >
+                      <option value="">Default Panel Rates</option>
+                      {pRateLists.map((rl: any) => (
+                        <option key={rl.id} value={String(rl.id)}>
+                          {rl.name}{rl.discount_pct ? ` (${rl.discount_pct}% off)` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </>
+            );
+          })()}
           <div>
             <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Priority</label>
             <div className="seg">
@@ -522,6 +602,15 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
                 </button>
               ))}
             </div>
+          </div>
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Collection Date &amp; Time</label>
+            <input
+              type="datetime-local"
+              value={collectionTime}
+              onChange={(e) => setCollectionTime(e.target.value)}
+              style={{ width: '100%' }}
+            />
           </div>
           <div>
             <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Sample Collection</label>

@@ -1755,3 +1755,53 @@ def platform_update_phc_compliance(lab_id: int, item_id: int, payload: PHCUpdate
     write_audit(db, user, "PLATFORM_UPDATE_PHC", "phc_compliance", f"lab={lab_id}:{x.standard_code}", new_value=payload.status)
     db.commit()
     return {"updated": True}
+
+
+DEFAULT_TEST_SETTINGS = {
+    "auto_calculate_formulas": True,
+    "critical_alert_confirm": True,
+    "auto_approve_normal": False,
+    "allow_partial_approval": True,
+    "decimal_precision": 2,
+    "flag_high_label": "H",
+    "flag_low_label": "L",
+    "flag_critical_label": "C",
+    "prev_history_count": 2,
+    "show_ranges": True,
+    "show_method_units": True,
+    "show_interpretations": True,
+    "default_report_template": "Standard laboratory A4",
+    "default_body_style": "Standard Table",
+    "default_tat_hours": 6,
+    "barcode_format": "Code128",
+    "auto_deduct_stock_on_approve": True,
+    "warn_low_stock_reg": True,
+}
+
+
+@router.get("/test-settings")
+def get_test_settings(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.db.models import LabSetting
+    row = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == "test_settings_json").first()
+    if row and row.setting_value:
+        try:
+            saved = json.loads(row.setting_value)
+            return {**DEFAULT_TEST_SETTINGS, **saved}
+        except Exception:
+            pass
+    return dict(DEFAULT_TEST_SETTINGS)
+
+
+@router.put("/test-settings")
+def update_test_settings(payload: dict, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.db.models import LabSetting
+    merged = {**DEFAULT_TEST_SETTINGS, **{k: v for k, v in payload.items() if k in DEFAULT_TEST_SETTINGS}}
+    row = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == "test_settings_json").first()
+    if not row:
+        row = LabSetting(lab_id=user.lab_id, setting_key="test_settings_json", setting_value=json.dumps(merged))
+        db.add(row)
+    else:
+        row.setting_value = json.dumps(merged)
+    write_audit(db, user, "UPDATE_TEST_SETTINGS", "lab_setting", "test_settings_json")
+    db.commit()
+    return merged

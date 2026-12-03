@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { apiFetch } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { formatDateTime, printSection } from '../../utils/lab';
+import { SearchSelect } from '../../components/ui/SearchSelect';
 
 export const QCModule: React.FC = () => {
   const { activeSub, showToast } = useAppStore();
@@ -285,14 +286,25 @@ export const QCModule: React.FC = () => {
       </div>
 
       <div className="panel">
+        <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 6, padding: '8px 12px', marginBottom: 12, fontSize: 12, color: '#1e3a8a' }}>
+          <strong>Lab Owner QC Guide:</strong> Run your control sample on the analyzer each morning before patient testing.
+          Enter the value below — if it stays within <strong>±2 SD</strong> (Green), you are ready to release patient reports.
+          If a <strong>Westgard Reject</strong> (Red) appears, re-run control or recalibrate before approving patient results.
+        </div>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-          <select value={lotId} onChange={(e) => setLotId(e.target.value)}>
-            {lots.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.parameter_name} — {l.level} (Lot {l.lot_no}, Mean {l.target_mean}, SD {l.sd})
-              </option>
-            ))}
-          </select>
+          <div style={{ minWidth: 320, flex: 1 }}>
+            <SearchSelect
+              value={lotId}
+              onChange={(v) => setLotId(v)}
+              placeholder="Search QC Lot / Parameter..."
+              emptyLabel="Select QC Lot"
+              options={lots.map((l) => ({
+                value: String(l.id),
+                label: `${l.parameter_name} — ${l.level}`,
+                sub: `Lot ${l.lot_no} · Mean ${l.target_mean} ± ${l.sd}`,
+              }))}
+            />
+          </div>
           <input
             type="text"
             value={val}

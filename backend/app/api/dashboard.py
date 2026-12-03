@@ -16,19 +16,26 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 @router.get("/overview")
 def dashboard_overview(
     location_id: Optional[int] = Query(None),
-    period: str = Query("week"),  # today | week | month
+    period: str = Query("week"),  # today | week | month | custom | all
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     scope_loc = resolve_location_scope(user, location_id)
     today_start = datetime.combine(date.today(), datetime.min.time())
-    if period == "today":
+    period_end = datetime.combine(date.today(), datetime.max.time())
+    if date_from or date_to:
+        period_start = datetime.strptime(date_from, "%Y-%m-%d") if date_from else datetime(2000, 1, 1)
+        period_end = datetime.combine(datetime.strptime(date_to, "%Y-%m-%d").date(), datetime.max.time()) if date_to else period_end
+        trend_days = max(1, min(31, (period_end.date() - period_start.date()).days + 1))
+    elif period == "today":
         period_start = today_start
         trend_days = 7
     elif period == "month":
         period_start = datetime.combine(date.today() - timedelta(days=29), datetime.min.time())
         trend_days = 12
-    elif period == "all":
+    elif period in ("all", "custom"):
         period_start = datetime(2000, 1, 1)
         trend_days = 14
     else:
@@ -50,8 +57,8 @@ def dashboard_overview(
         pay_q = pay_q.filter(Payment.location_id == scope_loc)
         sb_q = sb_q.filter(StockBatch.location_id == scope_loc)
 
-    total_patients = p_q.filter(Patient.created_at >= period_start).count() if hasattr(Patient, "created_at") else p_q.count()
-    todays_regs = r_q.filter(Registration.registered_at >= period_start).count()
+    total_patients = p_q.filter(Patient.created_at >= period_start, Patient.created_at <= period_end).count() if hasattr(Patient, "created_at") else p_q.count()
+    todays_regs = r_q.filter(Registration.registered_at >= period_start, Registration.registered_at <= period_end).count()
     pending_samples = s_q.filter(Sample.status.in_(["Pending", "Collected"])).count()
 
     rt_q = db.query(RegistrationTest).join(Registration).filter(Registration.lab_id == user.lab_id)
@@ -71,9 +78,9 @@ def dashboard_overview(
         crit_q = crit_q.filter(Registration.location_id == scope_loc)
     crit_list = crit_q.order_by(CriticalResult.id.desc()).limit(5).all()
 
-    period_pays = pay_q.filter(Payment.paid_at >= period_start).all()
+    period_pays = pay_q.filter(Payment.paid_at >= period_start, Payment.paid_at <= period_end).all()
     revenue_total = float(sum(float(p.amount) for p in period_pays))
-    outstanding_total = float(sum(float(inv.balance) for inv in i_q.filter(Invoice.issued_at >= period_start).all()))
+    outstanding_total = float(sum(float(inv.balance) for inv in i_q.filter(Invoice.issued_at >= period_start, Invoice.issued_at <= period_end).all()))
     stock_alerts = sb_q.filter(
         (StockBatch.qty_available <= 10) | (StockBatch.expiry_date <= date.today() + timedelta(days=45))
     ).count()
@@ -90,8 +97,9 @@ def dashboard_overview(
             slot_cnt = r_q.filter(Registration.registered_at >= h_start, Registration.registered_at < h_end).count()
             trend.append({"label": h_start.strftime("%I %p").lstrip("0"), "revenue": slot_rev, "registrations": slot_cnt})
     else:
+        anchor_day = period_end.date() if (date_from or date_to) else date.today()
         for i in range(trend_days - 1, -1, -1):
-            d = date.today() - timedelta(days=i)
+            d = anchor_day - timedelta(days=i)
             d_start = datetime.combine(d, datetime.min.time())
             d_end = datetime.combine(d, datetime.max.time())
             day_rev = sum(
@@ -107,13 +115,14 @@ def dashboard_overview(
     center_payments = []
     for loc in locs.all():
         loc_invs = db.query(Invoice).filter(
-            Invoice.lab_id == user.lab_id, Invoice.location_id == loc.id, Invoice.issued_at >= period_start
+            Invoice.lab_id == user.lab_id, Invoice.location_id == loc.id, Invoice.issued_at >= period_start, Invoice.issued_at <= period_end
         ).all()
         loc_pays = db.query(Payment).filter(
             Payment.lab_id == user.lab_id,
             Payment.location_id == loc.id,
             Payment.deleted_at.is_(None),
             Payment.paid_at >= period_start,
+            Payment.paid_at <= period_end,
         ).all()
         received = sum(float(p.amount) for p in loc_pays if p.approval_status == "Received")
         approved = sum(float(p.amount) for p in loc_pays if p.approval_status == "Approved")

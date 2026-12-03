@@ -29,6 +29,7 @@ interface AppState {
   previewRole: string | null;
   highlightedPatientId: number | null;
   selectedRegistrationId: number | null;
+  selectedLocationId: number | null;
   setViewMode: (m: 'navbar' | 'sidebar') => void;
   toggleTheme: () => void;
   showToast: (msg: string) => void;
@@ -37,6 +38,7 @@ interface AppState {
   setPreviewRole: (roleCode: string | null) => void;
   setHighlightedPatientId: (id: number | null) => void;
   setSelectedRegistrationId: (id: number | null) => void;
+  setSelectedLocationId: (id: number | null) => void;
   loadMe: () => Promise<void>;
   startImpersonation: (token: string) => Promise<void>;
   exitImpersonation: () => Promise<void>;
@@ -86,6 +88,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   previewRole: null,
   highlightedPatientId: null,
   selectedRegistrationId: null,
+  selectedLocationId: null,
 
   setViewMode: (m) => {
     localStorage.setItem('lab_view', m);
@@ -125,6 +128,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (menu !== curMenu || finalSub !== curSub) {
       const nextHistory = [...get().navHistory, { menu: curMenu, sub: curSub }].slice(-30);
       set({ activeMenu: menu, activeSub: finalSub, navHistory: nextHistory });
+      if (typeof window !== 'undefined' && window.history?.pushState) {
+        window.history.pushState({ menu, sub: finalSub }, '', `#${menu}/${finalSub}`);
+      }
     }
   },
 
@@ -137,13 +143,20 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setHighlightedPatientId: (id) => set({ highlightedPatientId: id }),
   setSelectedRegistrationId: (id) => set({ selectedRegistrationId: id }),
+  setSelectedLocationId: (id) => set({ selectedLocationId: id }),
 
   loadMe: async () => {
     const me = await apiFetch<MeResponse>('/auth/me');
     if (me.role_code === 'tadmin') {
       set({ user: me, previewRole: null, activeMenu: 'admin', activeSub: 'master-overview', navHistory: [] });
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        window.history.replaceState({ menu: 'admin', sub: 'master-overview' }, '', '#admin/master-overview');
+      }
     } else {
       set({ user: me, previewRole: null, activeMenu: 'dashboard', activeSub: 'overview', navHistory: [] });
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        window.history.replaceState({ menu: 'dashboard', sub: 'overview' }, '', '#dashboard/overview');
+      }
     }
   },
 

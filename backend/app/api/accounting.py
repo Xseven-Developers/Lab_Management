@@ -76,6 +76,15 @@ def list_payments(
     if scope_loc:
         q = q.filter(Payment.location_id == scope_loc)
     rows = q.order_by(Payment.id.desc()).limit(200).all()
+    pay_ids = [str(p.id) for p in rows]
+    edited_ids = set()
+    if pay_ids:
+        for al in db.query(AuditLog.entity_id).filter(
+            AuditLog.lab_id == user.lab_id,
+            AuditLog.action == "EDIT_PAYMENT",
+            AuditLog.entity_id.in_(pay_ids),
+        ).all():
+            edited_ids.add(str(al[0]))
     return [
         {
             "id": p.id,
@@ -85,6 +94,7 @@ def list_payments(
             "amount": float(p.amount),
             "method": p.method,
             "approval_status": p.approval_status,
+            "is_edited": str(p.id) in edited_ids,
             "location_name": p.location.name if p.location else "",
             "received_by": p.receiver.full_name if p.receiver else "System",
             "paid_at": p.paid_at.isoformat(),
@@ -444,9 +454,26 @@ def update_rate_list_settings(
 
 @router.get("/panels")
 def list_panels(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    panels = db.query(Panel).filter(Panel.lab_id == user.lab_id).all()
+    rls = db.query(RateList).filter(RateList.lab_id == user.lab_id, RateList.panel_id.isnot(None)).all()
+    rl_by_panel: dict = {}
+    for r in rls:
+        rl_by_panel.setdefault(r.panel_id, []).append({
+            "id": r.id,
+            "name": r.name,
+            "discount_pct": float(getattr(r, "discount_pct", 0) or 0),
+        })
     return [
-        {"id": p.id, "name": p.name, "code": p.code, "contact": p.contact, "is_active": p.is_active}
-        for p in db.query(Panel).filter(Panel.lab_id == user.lab_id).all()
+        {
+            "id": p.id,
+            "name": p.name,
+            "code": p.code,
+            "contact": p.contact,
+            "discount_pct": float(getattr(p, "discount_pct", 0) or 0),
+            "is_active": p.is_active,
+            "rate_lists": rl_by_panel.get(p.id, []),
+        }
+        for p in panels
     ]
 
 
@@ -454,18 +481,95 @@ class PanelCreate(BaseModel):
     name: str
     code: str
     contact: Optional[str] = None
+    discount_pct: float = 0.0
 
 
 @router.post("/panels")
 def create_panel(payload: PanelCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if db.query(Panel).filter(Panel.lab_id == user.lab_id, Panel.code == payload.code.strip().upper()).first():
         raise HTTPException(status_code=400, detail="Panel code already exists")
-    p = Panel(lab_id=user.lab_id, name=payload.name.strip(), code=payload.code.strip().upper(), contact=payload.contact)
+    p = Panel(
+        lab_id=user.lab_id,
+        name=payload.name.strip(),
+        code=payload.code.strip().upper(),
+        contact=payload.contact,
+        discount_pct=Decimal(str(max(0.0, min(100.0, payload.discount_pct)))),
+    )
     db.add(p)
     write_audit(db, user, "CREATE_PANEL", "panel", p.code)
     db.commit()
     db.refresh(p)
-    return {"id": p.id, "code": p.code, "name": p.name}
+    return {"id": p.id, "code": p.code, "name": p.name, "discount_pct": float(p.discount_pct)}
+
+
+class PanelUpdate(BaseModel):
+    name: Optional[str] = None
+    code: Optional[str] = None
+    contact: Optional[str] = None
+    discount_pct: Optional[float] = None
+
+
+@router.put("/panels/{panel_id}")
+def update_panel(panel_id: int, payload: PanelUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    p = db.query(Panel).filter(Panel.id == panel_id, Panel.lab_id == user.lab_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Panel not found")
+    if payload.name is not None:
+        p.name = payload.name.strip()
+    if payload.code is not None:
+        p.code = payload.code.strip().upper()
+    if payload.contact is not None:
+        p.contact = payload.contact
+    if payload.discount_pct is not None:
+        p.discount_pct = Decimal(str(max(0.0, min(100.0, payload.discount_pct))))
+    write_audit(db, user, "UPDATE_PANEL", "panel", p.code, new_value=f"disc={p.discount_pct}%")
+    db.commit()
+    return {"updated": True, "id": p.id, "discount_pct": float(p.discount_pct)}
+
+
+class PanelRateListCreateIn(BaseModel):
+    name: str
+    discount_pct: float = 0.0
+    copy_from_rate_list_id: Optional[int] = None
+    copy_from_panel_id: Optional[int] = None
+
+
+@router.get("/panels/{panel_id}/rate-lists")
+def list_panel_rate_lists(panel_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rls = db.query(RateList).filter(RateList.lab_id == user.lab_id, RateList.panel_id == panel_id).all()
+    return [
+        {"id": r.id, "name": r.name, "panel_id": r.panel_id, "discount_pct": float(getattr(r, "discount_pct", 0) or 0)}
+        for r in rls
+    ]
+
+
+@router.post("/panels/{panel_id}/rate-lists")
+def create_panel_rate_list(panel_id: int, payload: PanelRateListCreateIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    p = db.query(Panel).filter(Panel.id == panel_id, Panel.lab_id == user.lab_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Panel not found")
+    rl = RateList(
+        lab_id=user.lab_id,
+        name=payload.name.strip(),
+        panel_id=p.id,
+        kind="panel",
+        discount_pct=Decimal(str(max(0.0, min(100.0, payload.discount_pct)))),
+    )
+    db.add(rl)
+    db.flush()
+    if payload.copy_from_rate_list_id:
+        for src in db.query(Rate).filter(Rate.rate_list_id == payload.copy_from_rate_list_id).all():
+            db.add(Rate(rate_list_id=rl.id, test_id=src.test_id, rate=src.rate))
+    elif payload.copy_from_panel_id:
+        for pr in db.query(PanelRate).filter(PanelRate.panel_id == payload.copy_from_panel_id).all():
+            db.add(Rate(rate_list_id=rl.id, test_id=pr.test_id, rate=pr.rate))
+            # Also copy into target panel's PanelRate if target panel has none
+            if not db.query(PanelRate).filter(PanelRate.panel_id == p.id, PanelRate.test_id == pr.test_id).first():
+                db.add(PanelRate(lab_id=user.lab_id, panel_id=p.id, test_id=pr.test_id, rate=pr.rate, is_included=pr.is_included))
+    write_audit(db, user, "CREATE_PANEL_RATE_LIST", "rate_list", rl.name, new_value=f"panel={p.code}")
+    db.commit()
+    db.refresh(rl)
+    return {"id": rl.id, "name": rl.name, "discount_pct": float(rl.discount_pct)}
 
 
 @router.get("/panels/{panel_id}/rates")
@@ -646,7 +750,7 @@ def get_doctor_profit(user: User = Depends(get_current_user), db: Session = Depe
                 "patient_name": r.patient.name if r.patient else "",
                 "mr_number": r.patient.mr_number if r.patient else "",
                 "tests": ", ".join(rt.test.code for rt in r.tests),
-                "amount": sum(float(rt.price or rt.test.base_rate) for rt in r.tests),
+                "amount": sum(float(getattr(rt, "applied_rate", None) or (rt.test.base_rate if rt.test else 0)) for rt in r.tests),
                 "date": r.registered_at.isoformat(),
             }
             for r in regs
@@ -838,19 +942,29 @@ def accounting_summary(
         rows = discount_rows
     elif report_key == "test_revenue":
         columns = ["Test Code", "Test Name", "Count", "Revenue (Rs)"]
-        rts = db.query(RegistrationTest).join(Registration).filter(Registration.lab_id == user.lab_id).all()
+        rt_q = db.query(RegistrationTest).join(Registration).filter(Registration.lab_id == user.lab_id)
+        if scope_loc:
+            rt_q = rt_q.filter(Registration.location_id == scope_loc)
+        if dt_from:
+            rt_q = rt_q.filter(Registration.registered_at >= dt_from)
+        if dt_to:
+            rt_q = rt_q.filter(Registration.registered_at < dt_to)
         by_t: dict = {}
-        for rt in rts:
+        for rt in rt_q.all():
+            if not rt.test:
+                continue
             k = rt.test.code
             by_t.setdefault(k, {"name": rt.test.name, "cnt": 0, "rev": 0.0})
             by_t[k]["cnt"] += 1
-            by_t[k]["rev"] += float(rt.rate or rt.test.base_rate)
+            by_t[k]["rev"] += float(getattr(rt, "applied_rate", None) or getattr(rt, "rate", None) or rt.test.base_rate)
         rows = [{"c1": k, "c2": v["name"], "c3": v["cnt"], "c4": v["rev"]} for k, v in by_t.items()]
     elif report_key == "location_collection":
         columns = ["Collection Center", "Payments", "Collected (Rs)", "Remaining Due (Rs)"]
-        locs = db.query(Location).filter(Location.lab_id == user.lab_id).all()
+        loc_q = db.query(Location).filter(Location.lab_id == user.lab_id)
+        if scope_loc:
+            loc_q = loc_q.filter(Location.id == scope_loc)
         rows = []
-        for l in locs:
+        for l in loc_q.all():
             lp = [p for p in payments if p.location_id == l.id]
             li = [i for i in invoices if i.location_id == l.id]
             rows.append({
@@ -861,9 +975,15 @@ def accounting_summary(
             })
     elif report_key == "collector_collection":
         columns = ["Collector", "Visits", "Amount Collected (Rs)"]
-        hcs = db.query(HomeCollection).filter(HomeCollection.lab_id == user.lab_id).all()
+        hc_q = db.query(HomeCollection).filter(HomeCollection.lab_id == user.lab_id)
+        if scope_loc and hasattr(HomeCollection, "location_id"):
+            hc_q = hc_q.filter(HomeCollection.location_id == scope_loc)
+        if dt_from:
+            hc_q = hc_q.filter(HomeCollection.slot_at >= dt_from)
+        if dt_to:
+            hc_q = hc_q.filter(HomeCollection.slot_at < dt_to)
         by_c: dict = {}
-        for h in hcs:
+        for h in hc_q.all():
             cn = h.collector_name or "Unassigned"
             by_c.setdefault(cn, {"cnt": 0, "amt": 0.0})
             by_c[cn]["cnt"] += 1
@@ -871,8 +991,12 @@ def accounting_summary(
         rows = [{"c1": k, "c2": v["cnt"], "c3": v["amt"]} for k, v in by_c.items()]
     elif report_key == "camp_collection":
         columns = ["Camp Name", "Date", "Venue", "Expenses (Rs)", "Status"]
-        camps = db.query(Camp).filter(Camp.lab_id == user.lab_id).all()
-        rows = [{"c1": c.name, "c2": c.camp_date.isoformat(), "c3": c.venue or "—", "c4": float(c.expenses), "c5": c.status} for c in camps]
+        camp_q = db.query(Camp).filter(Camp.lab_id == user.lab_id)
+        if dt_from:
+            camp_q = camp_q.filter(Camp.camp_date >= dt_from.date())
+        if dt_to:
+            camp_q = camp_q.filter(Camp.camp_date < dt_to.date())
+        rows = [{"c1": c.name, "c2": c.camp_date.isoformat(), "c3": c.venue or "—", "c4": float(c.expenses), "c5": c.status} for c in camp_q.all()]
     elif report_key == "doctor_profit":
         columns = ["Doctor", "Share %", "Total Profit", "Paid", "Pending"]
         docs = db.query(Doctor).filter(Doctor.lab_id == user.lab_id).all()
@@ -1013,5 +1137,215 @@ def pay_doctor_profit(doctor_id: int, payload: CorporatePayIn, user: User = Depe
     else:
         entry.paid_amount = entry.paid_amount + amt
     write_audit(db, user, "PAY_DOCTOR_BILL", "doctor", doc.name, new_value=f"Paid Rs {amt}")
+    db.add(Expense(
+        lab_id=user.lab_id,
+        location_id=user.location_id or 1,
+        category="Doctor Payment",
+        description=f"Doctor Payment: {doc.name}",
+        amount=amt,
+        recorded_by=user.id,
+    ))
     db.commit()
     return {"paid": True, "amount": float(amt)}
+
+
+@router.get("/cc-bills")
+def get_cc_bills_and_payments(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.db.models import Location
+    locs = db.query(Location).filter(Location.lab_id == user.lab_id).all()
+    cc_payments = db.query(Expense).filter(Expense.lab_id == user.lab_id, Expense.category == "CC Payment").order_by(Expense.expense_date.desc()).all()
+    paid_by_loc: dict = {}
+    for cp in cc_payments:
+        paid_by_loc[cp.location_id] = paid_by_loc.get(cp.location_id, 0.0) + float(cp.amount)
+
+    bills = []
+    for loc in locs:
+        invs = db.query(Invoice).filter(Invoice.lab_id == user.lab_id, Invoice.location_id == loc.id).all()
+        gross = sum(float(i.total or 0) for i in invs)
+        collected = sum(float(i.paid or 0) for i in invs)
+        paid_out = paid_by_loc.get(loc.id, 0.0)
+        bills.append({
+            "location_id": loc.id,
+            "code": loc.code,
+            "name": loc.name,
+            "invoice_count": len(invs),
+            "gross_billed": gross,
+            "collected": collected,
+            "cc_paid": paid_out,
+            "balance_due": max(0.0, collected - paid_out),
+        })
+    return {
+        "bills": bills,
+        "payments": [
+            {
+                "id": p.id,
+                "location_id": p.location_id,
+                "description": p.description,
+                "amount": float(p.amount),
+                "paid_at": p.expense_date.isoformat() if p.expense_date else "",
+            }
+            for p in cc_payments
+        ],
+    }
+
+
+@router.post("/cc-bills/{location_id}/pay")
+def pay_cc_bill(location_id: int, payload: CorporatePayIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.db.models import Location
+    loc = db.query(Location).filter(Location.id == location_id, Location.lab_id == user.lab_id).first()
+    if not loc:
+        raise HTTPException(status_code=404, detail="Collection center not found")
+    amt = Decimal(str(payload.amount))
+    if amt <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be positive")
+    exp = Expense(
+        lab_id=user.lab_id,
+        location_id=loc.id,
+        category="CC Payment",
+        description=f"CC Settlement Payment: {loc.name} ({loc.code})",
+        amount=amt,
+        recorded_by=user.id,
+    )
+    db.add(exp)
+    write_audit(db, user, "PAY_CC_BILL", "location", loc.code, new_value=f"Paid Rs {amt}")
+    db.commit()
+    return {"paid": True, "amount": float(amt)}
+
+
+@router.get("/doctor-payments")
+def list_doctor_payments(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(Expense).filter(Expense.lab_id == user.lab_id, Expense.category == "Doctor Payment").order_by(Expense.expense_date.desc()).all()
+    return [
+        {"id": r.id, "description": r.description, "amount": float(r.amount), "paid_at": r.expense_date.isoformat() if r.expense_date else ""}
+        for r in rows
+    ]
+
+
+@router.get("/doctor-profit/{doctor_id}/bill")
+def get_doctor_bill(
+    doctor_id: int,
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    location_id: Optional[int] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.db.models import Location, Laboratory
+    doc = db.query(Doctor).filter(Doctor.id == doctor_id, Doctor.lab_id == user.lab_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Doctor not found")
+    scope_loc = resolve_location_scope(user, location_id)
+    loc = db.query(Location).filter(Location.lab_id == user.lab_id, Location.id == scope_loc).first() if scope_loc else db.query(Location).filter(Location.lab_id == user.lab_id, Location.is_main == True).first()
+    lab = db.query(Laboratory).filter(Laboratory.id == user.lab_id).first()
+
+    q = db.query(Registration).filter(Registration.lab_id == user.lab_id, Registration.doctor_id == doctor_id)
+    if scope_loc:
+        q = q.filter(Registration.location_id == scope_loc)
+    if date_from:
+        q = q.filter(Registration.registered_at >= datetime.strptime(date_from, "%Y-%m-%d"))
+    if date_to:
+        q = q.filter(Registration.registered_at < datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1))
+
+    regs = q.order_by(Registration.registered_at.asc()).all()
+    share_pct = float(doc.share_pct or 0)
+    rows = []
+    tot_gross = 0.0
+    tot_disc = 0.0
+    tot_net = 0.0
+    tot_share = 0.0
+    for r in regs:
+        inv = db.query(Invoice).filter(Invoice.registration_id == r.id).first()
+        gross = float(inv.subtotal) if inv else sum(float(getattr(rt, "rate", None) or (rt.test.base_rate if rt.test else 0)) for rt in r.tests)
+        disc = float(inv.discount_amount) if inv else 0.0
+        net = max(0.0, gross - disc)
+        sh_amt = round(net * share_pct / 100.0, 2)
+        tot_gross += gross
+        tot_disc += disc
+        tot_net += net
+        tot_share += sh_amt
+        rows.append({
+            "lab_number": r.lab_number,
+            "mr_number": r.patient.mr_number if r.patient else "",
+            "patient_name": r.patient.name if r.patient else "",
+            "registered_at": r.registered_at.isoformat(),
+            "tests": ", ".join(rt.test.code for rt in r.tests if rt.test),
+            "gross": gross,
+            "discount": disc,
+            "net": net,
+            "doctor_share": sh_amt,
+        })
+    return {
+        "doctor": {"id": doc.id, "name": doc.name, "specialization": doc.specialization, "share_pct": share_pct},
+        "header": {
+            "lab_name": lab.name if lab else "Laboratory",
+            "cc_name": loc.name if loc else "Main Lab",
+            "cc_code": loc.code if loc else "",
+            "address": (loc.address if loc and loc.address else (lab.address if lab else "")),
+            "phone": (loc.phone if loc and loc.phone else (lab.phone if lab else "")),
+        },
+        "rows": rows,
+        "totals": {"gross": tot_gross, "discount": tot_disc, "net": tot_net, "doctor_share": tot_share},
+    }
+
+
+@router.get("/cc-bills/{location_id}/bill")
+def get_cc_bill_detail(
+    location_id: int,
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.db.models import Location, Laboratory
+    scope_loc = resolve_location_scope(user, location_id)
+    target_loc_id = scope_loc or location_id
+    loc = db.query(Location).filter(Location.id == target_loc_id, Location.lab_id == user.lab_id).first()
+    if not loc:
+        raise HTTPException(status_code=404, detail="Collection center not found")
+    lab = db.query(Laboratory).filter(Laboratory.id == user.lab_id).first()
+
+    q = db.query(Registration).filter(Registration.lab_id == user.lab_id, Registration.location_id == loc.id)
+    if date_from:
+        q = q.filter(Registration.registered_at >= datetime.strptime(date_from, "%Y-%m-%d"))
+    if date_to:
+        q = q.filter(Registration.registered_at < datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1))
+    regs = q.order_by(Registration.registered_at.asc()).all()
+
+    rows = []
+    tot_gross = 0.0
+    tot_disc = 0.0
+    tot_net = 0.0
+    tot_paid = 0.0
+    for r in regs:
+        inv = db.query(Invoice).filter(Invoice.registration_id == r.id).first()
+        gross = float(inv.subtotal) if inv else 0.0
+        disc = float(inv.discount_amount) if inv else 0.0
+        net = float(inv.total) if inv else 0.0
+        paid = float(inv.paid) if inv else 0.0
+        tot_gross += gross
+        tot_disc += disc
+        tot_net += net
+        tot_paid += paid
+        rows.append({
+            "lab_number": r.lab_number,
+            "mr_number": r.patient.mr_number if r.patient else "",
+            "patient_name": r.patient.name if r.patient else "",
+            "registered_at": r.registered_at.isoformat(),
+            "tests": ", ".join(rt.test.code for rt in r.tests if rt.test),
+            "gross": gross,
+            "discount": disc,
+            "net": net,
+            "paid": paid,
+            "balance": max(0.0, net - paid),
+        })
+    return {
+        "header": {
+            "lab_name": lab.name if lab else "Laboratory",
+            "cc_name": loc.name,
+            "cc_code": loc.code,
+            "address": loc.address or (lab.address if lab else ""),
+            "phone": loc.phone or (lab.phone if lab else ""),
+        },
+        "rows": rows,
+        "totals": {"gross": tot_gross, "discount": tot_disc, "net": tot_net, "paid": tot_paid, "balance": max(0.0, tot_net - tot_paid)},
+    }

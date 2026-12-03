@@ -9,7 +9,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { formatMoney } from '../../utils/lab';
 import { RegistrationForm } from '../patient/RegistrationForm';
 
-type Period = 'today' | 'week' | 'month' | 'all';
+type Period = 'today' | 'week' | 'month' | 'custom';
 
 const ALL_CARD_KEYS = [
   'total_patients',
@@ -26,6 +26,12 @@ export const DashboardPage: React.FC = () => {
   const { user, navigate, setSelectedRegistrationId, setHighlightedPatientId, showToast } = useAppStore();
   const [data, setData] = useState<any>(null);
   const [period, setPeriod] = useState<Period>('week');
+  const [dateFrom, setDateFrom] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    return d.toISOString().slice(0, 10);
+  });
+  const [dateTo, setDateTo] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [showNewReg, setShowNewReg] = useState(false);
   const [showFindPat, setShowFindPat] = useState(false);
   const [findQ, setFindQ] = useState('');
@@ -48,9 +54,14 @@ export const DashboardPage: React.FC = () => {
     }
   });
 
-  const load = async (p: Period = period) => {
+  const load = async (p: Period = period, df: string = dateFrom, dt: string = dateTo) => {
     try {
-      const res = await apiFetch(`/dashboard/overview?period=${p}`);
+      const qs = new URLSearchParams({ period: p });
+      if (p === 'custom') {
+        if (df) qs.set('date_from', df);
+        if (dt) qs.set('date_to', dt);
+      }
+      const res = await apiFetch(`/dashboard/overview?${qs.toString()}`);
       setData(res);
     } catch (e: any) {
       showToast(e.message);
@@ -58,7 +69,7 @@ export const DashboardPage: React.FC = () => {
   };
 
   useEffect(() => {
-    load(period);
+    load(period, dateFrom, dateTo);
   }, [period]);
 
   const searchPatients = async (q: string) => {
@@ -75,13 +86,13 @@ export const DashboardPage: React.FC = () => {
 
   const k = data.kpis || {};
   const allCards = [
-    { key: 'total_patients', label: 'Total Patients Today', val: String(k.total_patients ?? 0).padStart(2, '0'), trend: '+15% vs last week', up: true, icon: Users },
-    { key: 'todays_registrations', label: period === 'today' ? "Today's Registrations" : period === 'week' ? 'Weekly Registrations' : 'Monthly Registrations', val: String(k.todays_registrations ?? 0).padStart(2, '0'), trend: '+10% vs last week', up: true, icon: FilePlus },
-    { key: 'pending_results', label: 'Pending Results', val: String(k.pending_results ?? 0).padStart(2, '0'), trend: '-6% vs last week', up: false, icon: ClipboardList },
-    { key: 'revenue_today', label: period === 'today' ? 'Revenue Today' : period === 'week' ? 'Revenue (Week)' : 'Revenue (Month)', val: formatMoney(k.revenue_today), trend: '+18% vs last week', up: true, icon: Wallet },
-    { key: 'pending_samples', label: 'Pending Samples', val: String(k.pending_samples ?? 0).padStart(2, '0'), trend: '-3% vs last week', up: false, icon: TestTube },
+    { key: 'total_patients', label: period === 'custom' ? 'Patients (Custom Range)' : 'Total Patients', val: String(k.total_patients ?? 0).padStart(2, '0'), trend: period === 'custom' ? `${dateFrom} → ${dateTo}` : 'Active period', up: true, icon: Users },
+    { key: 'todays_registrations', label: period === 'today' ? "Today's Registrations" : period === 'week' ? 'Weekly Registrations' : period === 'month' ? 'Monthly Registrations' : 'Registrations (Range)', val: String(k.todays_registrations ?? 0).padStart(2, '0'), trend: 'Registered samples', up: true, icon: FilePlus },
+    { key: 'pending_results', label: 'Pending Results', val: String(k.pending_results ?? 0).padStart(2, '0'), trend: 'In lab queue', up: false, icon: ClipboardList },
+    { key: 'revenue_today', label: period === 'today' ? 'Revenue Today' : period === 'week' ? 'Revenue (Week)' : period === 'month' ? 'Revenue (Month)' : 'Revenue (Range)', val: formatMoney(k.revenue_today), trend: 'Collected amount', up: true, icon: Wallet },
+    { key: 'pending_samples', label: 'Pending Samples', val: String(k.pending_samples ?? 0).padStart(2, '0'), trend: 'Awaiting processing', up: false, icon: TestTube },
     { key: 'critical_results', label: 'Critical Results', val: String(k.critical_results ?? 0).padStart(2, '0'), trend: 'Needs attention', up: false, icon: AlertTriangle },
-    { key: 'outstanding_payments', label: 'Outstanding Dues', val: formatMoney(k.outstanding_payments), trend: '-9% vs last week', up: true, icon: Clock },
+    { key: 'outstanding_payments', label: 'Outstanding Dues', val: formatMoney(k.outstanding_payments), trend: 'Receivable balance', up: true, icon: Clock },
     { key: 'stock_alerts', label: 'Stock Alerts', val: String(k.stock_alerts ?? 0).padStart(2, '0'), trend: 'Low / near-expiry', up: false, icon: Package },
   ];
 
@@ -137,7 +148,7 @@ export const DashboardPage: React.FC = () => {
               { key: 'today', label: 'Today' },
               { key: 'week', label: 'Weekly' },
               { key: 'month', label: 'Monthly' },
-              { key: 'all', label: 'Complete Data' },
+              { key: 'custom', label: 'Custom Range' },
             ] as const).map((p) => (
               <button
                 key={p.key}
@@ -150,6 +161,16 @@ export const DashboardPage: React.FC = () => {
               </button>
             ))}
           </div>
+          {period === 'custom' && (
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} style={{ minHeight: 32, fontSize: 12 }} />
+              <span style={{ fontSize: 12, color: 'var(--muted)' }}>to</span>
+              <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} style={{ minHeight: 32, fontSize: 12 }} />
+              <button type="button" className="small primary" onClick={() => load('custom', dateFrom, dateTo)}>
+                Apply
+              </button>
+            </div>
+          )}
           <button type="button" onClick={() => navigate('admin', 'workspace')} title="Configure dashboard cards in Admin">
             <SlidersHorizontal size={14} /> Card Settings
           </button>
@@ -194,7 +215,7 @@ export const DashboardPage: React.FC = () => {
               </span>
             </div>
             <span style={{ fontSize: 12, color: 'var(--muted)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 10px' }}>
-              {period === 'today' ? 'Today' : period === 'week' ? 'Last 7 Days' : period === 'month' ? 'Last 12 Days' : 'Complete Data'}
+              {period === 'today' ? 'Today' : period === 'week' ? 'Last 7 Days' : period === 'month' ? 'Last 12 Days' : `${dateFrom} → ${dateTo}`}
             </span>
           </div>
           <div style={{ position: 'relative' }}>
@@ -481,28 +502,17 @@ export const DashboardPage: React.FC = () => {
                     <span className="tag blue">{p.priority}</span>
                   </div>
                   <div className="row" style={{ gap: 8 }}>
+                    <span className="tag amber" style={{ fontSize: 11 }}>{p.status}</span>
                     <button
                       type="button"
-                      className="small"
+                      className="small primary"
                       style={{ flex: 1, justifyContent: 'center' }}
                       onClick={() => {
                         setSelectedRegistrationId(p.registration_id);
                         navigate('results', 'entry');
                       }}
                     >
-                      Review
-                    </button>
-                    <button
-                      type="button"
-                      className="small primary"
-                      style={{ flex: 1, justifyContent: 'center', background: '#16a34a', borderColor: '#16a34a' }}
-                      onClick={async () => {
-                        await apiFetch(`/results/${p.registration_test_id}/approve`, { method: 'POST' });
-                        showToast(`${p.test_name} approved`);
-                        load(period);
-                      }}
-                    >
-                      Approve
+                      Inspect in Result Workbench
                     </button>
                   </div>
                 </div>

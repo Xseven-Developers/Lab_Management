@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { apiFetch } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { exportToXlsx, formatDateTime, formatMoney, printSection } from '../../utils/lab';
+import { SearchSelect } from '../../components/ui/SearchSelect';
 
 export const StockModule: React.FC = () => {
   const { activeSub, navigate, showToast } = useAppStore();
@@ -37,6 +38,14 @@ export const StockModule: React.FC = () => {
   // New PO modal state
   const [poModalOpen, setPoModalOpen] = useState(false);
   const [viewPO, setViewPO] = useState<any>(null);
+  const [receivePO, setReceivePO] = useState<{
+    po: any;
+    invoice_number: string;
+    shipment_charges: string;
+    other_charges: string;
+    items: { item_id: number; item_name: string; ordered: number; already: number; receive_qty: string; batch_no: string; expiry_date: string; unit_cost: string }[];
+  } | null>(null);
+  const [prevPOPicker, setPrevPOPicker] = useState<{ po: any; selectedIds: number[] } | null>(null);
   const [linkSearch, setLinkSearch] = useState('');
   const [poSupId, setPoSupId] = useState('');
   const [poExpDate, setPoExpDate] = useState('');
@@ -58,12 +67,16 @@ export const StockModule: React.FC = () => {
     apiFetch<any[]>(`/stock/items${q ? `?search=${encodeURIComponent(q)}` : ''}`).then(setItems);
 
   const loadSuppliersAndPOs = async () => {
-    const [sups, pos] = await Promise.all([
+    const [sups, pos, stItems, stAlerts] = await Promise.all([
       apiFetch<any[]>('/stock/suppliers'),
       apiFetch<any[]>('/stock/purchase-orders'),
+      apiFetch<any[]>('/stock/items').catch(() => []),
+      apiFetch<any[]>('/stock/expiry-alerts').catch(() => []),
     ]);
     setSuppliers(sups);
     setPurchaseOrders(pos);
+    setItems(stItems || []);
+    setAlerts(stAlerts || []);
     if (sups.length > 0 && !poSupId) setPoSupId(String(sups[0].id));
   };
 
@@ -89,7 +102,7 @@ export const StockModule: React.FC = () => {
             <div><label>Lot / Batch No *</label><input value={lot} onChange={(e) => setLot(e.target.value)} placeholder="e.g. LOT-2026-A" style={{ width: '100%' }} /></div>
             <div><label>Quantity *</label><input type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)} style={{ width: '100%' }} /></div>
             <div><label>Unit</label><input value={unit} onChange={(e) => setUnit(e.target.value)} style={{ width: '100%' }} /></div>
-            <div><label>Unit Cost (Rs)</label><input type="number" min="0" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} style={{ width: '100%' }} /></div>
+            <div><label>Unit Price / Cost (Rs) *</label><input type="number" min="0" step="0.01" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} style={{ width: '100%' }} /></div>
             <div><label>Expiry Date *</label><input type="date" value={exp} onChange={(e) => setExp(e.target.value)} style={{ width: '100%' }} /></div>
           </div>
           <div style={{ marginTop: 14 }}>
@@ -225,30 +238,48 @@ export const StockModule: React.FC = () => {
                     </td>
                     <td>
                       <div className="row" style={{ gap: 6 }}>
-                        {po.status === 'Ordered' && (
+                        {(po.status === 'Ordered' || po.status === 'Partial') && (
                           <>
                             <button
                               type="button"
                               className="small primary"
-                              onClick={async () => {
-                                await apiFetch(`/stock/purchase-orders/${po.id}/receive`, { method: 'POST' });
-                                showToast(`${po.po_number} received into stock`);
-                                loadSuppliersAndPOs();
+                              onClick={() => {
+                                setReceivePO({
+                                  po,
+                                  invoice_number: po.invoice_number || '',
+                                  shipment_charges: String(po.shipment_charges || 0),
+                                  other_charges: String(po.other_charges || 0),
+                                  items: (po.items || []).map((it: any) => {
+                                    const rem = Math.max(0, Number(it.qty) - Number(it.received_qty || 0));
+                                    return {
+                                      item_id: it.id,
+                                      item_name: it.item_name,
+                                      ordered: Number(it.qty),
+                                      already: Number(it.received_qty || 0),
+                                      receive_qty: String(rem),
+                                      batch_no: it.lot_no || `${po.po_number}-B1`,
+                                      expiry_date: it.expiry_date || '2027-12-31',
+                                      unit_cost: String(it.unit_cost || 0),
+                                    };
+                                  }),
+                                });
                               }}
                             >
-                              Receive Stock
+                              Receive Shipment
                             </button>
-                            <button
-                              type="button"
-                              className="small danger"
-                              onClick={async () => {
-                                await apiFetch(`/stock/purchase-orders/${po.id}/cancel`, { method: 'POST' });
-                                showToast(`${po.po_number} cancelled`);
-                                loadSuppliersAndPOs();
-                              }}
-                            >
-                              Cancel
-                            </button>
+                            {po.status === 'Ordered' && (
+                              <button
+                                type="button"
+                                className="small danger"
+                                onClick={async () => {
+                                  await apiFetch(`/stock/purchase-orders/${po.id}/cancel`, { method: 'POST' });
+                                  showToast(`${po.po_number} cancelled`);
+                                  loadSuppliersAndPOs();
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            )}
                           </>
                         )}
                         <button type="button" className="small" onClick={() => setViewPO(po)}>
@@ -405,11 +436,13 @@ export const StockModule: React.FC = () => {
               <div className="grid3" style={{ gap: 10, marginBottom: 12 }}>
                 <div>
                   <label>Supplier *</label>
-                  <select value={poSupId} onChange={(e) => setPoSupId(e.target.value)} style={{ width: '100%' }}>
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                  </select>
+                  <SearchSelect
+                    value={poSupId}
+                    onChange={(v) => setPoSupId(v)}
+                    placeholder="Type supplier name..."
+                    emptyLabel="Select Supplier"
+                    options={suppliers.map((s) => ({ value: String(s.id), label: s.name }))}
+                  />
                 </div>
                 <div>
                   <label>Expected Delivery Date</label>
@@ -420,6 +453,93 @@ export const StockModule: React.FC = () => {
                   <input value={poNotes} onChange={(e) => setPoNotes(e.target.value)} placeholder="Optional PO notes" style={{ width: '100%' }} />
                 </div>
               </div>
+
+              {(() => {
+                const supPOs = purchaseOrders.filter((po) => String(po.supplier_id) === poSupId);
+                const lowStockItems = items.filter((it) => Number(it.qty_available) <= 10);
+                const uniqueStore = Array.from(new Map(items.map((x) => [x.name, x])).values());
+                return (
+                  <div style={{ background: 'var(--surface2)', padding: 10, borderRadius: 8, marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="grid2" style={{ gap: 10 }}>
+                      <div>
+                        <label style={{ fontSize: 12, fontWeight: 600 }}>Copy from Supplier's Previous PO ({supPOs.length})</label>
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            const found = supPOs.find((p) => String(p.id) === e.target.value);
+                            if (found && Array.isArray(found.items) && found.items.length > 0) {
+                              setPrevPOPicker({
+                                po: found,
+                                selectedIds: found.items.map((it: any) => it.id),
+                              });
+                            }
+                          }}
+                          style={{ width: '100%' }}
+                        >
+                          <option value="">-- Select previous PO to copy --</option>
+                          {supPOs.map((po) => (
+                            <option key={po.id} value={String(po.id)}>{po.po_number} ({po.order_date}) — {formatMoney(po.total_amount)}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 12, fontWeight: 600 }}>Add Pre-Recorded Store Product ({uniqueStore.length})</label>
+                        <SearchSelect
+                          value=""
+                          onChange={(val) => {
+                            const picked = uniqueStore.find((x: any) => x.name === val);
+                            if (picked) {
+                              setPoItems([...poItems, {
+                                item_name: picked.name,
+                                category: picked.category || 'Reagent',
+                                unit: picked.unit || 'pcs',
+                                qty: 10,
+                                unit_cost: picked.unit_cost || 0,
+                                lot_no: '',
+                                expiry_date: '2027-12-31',
+                              }]);
+                              showToast(`Added ${picked.name} from Store`);
+                            }
+                          }}
+                          placeholder="Search pre-recorded store item..."
+                          emptyLabel="-- Select store product --"
+                          options={uniqueStore.map((x: any) => ({ value: x.name, label: x.name, sub: `${x.category} · Avail: ${x.qty_available}` }))}
+                        />
+                      </div>
+                    </div>
+                    {lowStockItems.length > 0 && (
+                      <div>
+                        <div style={{ fontSize: 11.5, fontWeight: 600, color: '#b45309', marginBottom: 4 }}>
+                          Low Stock Quick-Add ({lowStockItems.length} items ≤ 10 units):
+                        </div>
+                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                          {lowStockItems.slice(0, 8).map((ls: any) => (
+                            <button
+                              key={ls.batch_id}
+                              type="button"
+                              className="small"
+                              onClick={() => {
+                                setPoItems([...poItems, {
+                                  item_name: ls.name,
+                                  category: ls.category || 'Reagent',
+                                  unit: ls.unit || 'pcs',
+                                  qty: 20,
+                                  unit_cost: ls.unit_cost || 0,
+                                  lot_no: '',
+                                  expiry_date: '2027-12-31',
+                                }]);
+                                showToast(`Added low-stock item: ${ls.name}`);
+                              }}
+                            >
+                              + {ls.name} ({ls.qty_available} left)
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="between" style={{ marginBottom: 8 }}>
                 <strong>Order Items</strong>
@@ -604,6 +724,245 @@ export const StockModule: React.FC = () => {
                 <button type="button" onClick={() => setViewPO(null)}>Close</button>
                 <button type="button" className="primary" onClick={() => printSection('po-print-sheet')}>
                   Print Purchase Order
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {receivePO && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 920, width: '96%' }}>
+              <div className="between" style={{ marginBottom: 10 }}>
+                <h2 style={{ margin: 0 }}>Receive Shipment — {receivePO.po.po_number} ({receivePO.po.supplier_name})</h2>
+                <button type="button" className="small" onClick={() => setReceivePO(null)}>Close</button>
+              </div>
+              <div className="grid3" style={{ gap: 10, marginBottom: 12 }}>
+                <label>
+                  Supplier Invoice #
+                  <input
+                    value={receivePO.invoice_number}
+                    onChange={(e) => setReceivePO({ ...receivePO, invoice_number: e.target.value })}
+                    placeholder="e.g. INV-8821"
+                  />
+                </label>
+                <label>
+                  Shipment Charges (Rs)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={receivePO.shipment_charges}
+                    onChange={(e) => setReceivePO({ ...receivePO, shipment_charges: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Other Charges (Rs)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={receivePO.other_charges}
+                    onChange={(e) => setReceivePO({ ...receivePO, other_charges: e.target.value })}
+                  />
+                </label>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th className="num-col">Ordered</th>
+                    <th className="num-col">Already Recv</th>
+                    <th style={{ width: 95 }}>Receiving Qty</th>
+                    <th style={{ width: 120 }}>Batch #</th>
+                    <th style={{ width: 135 }}>Expiry Date</th>
+                    <th style={{ width: 105 }}>Unit Price (Rs)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {receivePO.items.map((row, idx) => (
+                    <tr key={row.item_id}>
+                      <td><strong>{row.item_name}</strong></td>
+                      <td className="num-col">{row.ordered}</td>
+                      <td className="num-col">{row.already}</td>
+                      <td>
+                        <input
+                          type="number"
+                          min="0"
+                          max={Math.max(0, row.ordered - row.already)}
+                          step="0.01"
+                          value={row.receive_qty}
+                          onChange={(e) => {
+                            const copy = [...receivePO.items];
+                            copy[idx] = { ...row, receive_qty: e.target.value };
+                            setReceivePO({ ...receivePO, items: copy });
+                          }}
+                          style={{ width: '100%' }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.batch_no}
+                          onChange={(e) => {
+                            const copy = [...receivePO.items];
+                            copy[idx] = { ...row, batch_no: e.target.value };
+                            setReceivePO({ ...receivePO, items: copy });
+                          }}
+                          style={{ width: '100%' }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="date"
+                          value={row.expiry_date}
+                          onChange={(e) => {
+                            const copy = [...receivePO.items];
+                            copy[idx] = { ...row, expiry_date: e.target.value };
+                            setReceivePO({ ...receivePO, items: copy });
+                          }}
+                          style={{ width: '100%' }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={row.unit_cost}
+                          onChange={(e) => {
+                            const copy = [...receivePO.items];
+                            copy[idx] = { ...row, unit_cost: e.target.value };
+                            setReceivePO({ ...receivePO, items: copy });
+                          }}
+                          style={{ width: '100%' }}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+                <button type="button" onClick={() => setReceivePO(null)}>Cancel</button>
+                {(['receive', 'receive_price', 'receive_stock_price'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={mode === 'receive_stock_price' ? 'primary' : ''}
+                    onClick={async () => {
+                      try {
+                        const res = await apiFetch<any>(`/stock/purchase-orders/${receivePO.po.id}/receive`, {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            invoice_number: receivePO.invoice_number || null,
+                            shipment_charges: Number(receivePO.shipment_charges) || 0,
+                            other_charges: Number(receivePO.other_charges) || 0,
+                            action_mode: mode,
+                            items: receivePO.items.map((r) => ({
+                              item_id: r.item_id,
+                              receive_qty: Number(r.receive_qty) || 0,
+                              batch_no: r.batch_no,
+                              expiry_date: r.expiry_date || null,
+                              unit_cost: Number(r.unit_cost) || 0,
+                            })),
+                          }),
+                        });
+                        showToast(`${receivePO.po.po_number}: ${res.status} (${mode.replace(/_/g, ' & ')})`);
+                        setReceivePO(null);
+                        loadSuppliersAndPOs();
+                      } catch (err: any) {
+                        showToast(err.message || 'Failed to receive shipment');
+                      }
+                    }}
+                  >
+                    {mode === 'receive'
+                      ? 'Receive Shipment'
+                      : mode === 'receive_price'
+                        ? 'Receive Shipment & Update Price'
+                        : 'Receive Shipment, Update Stock & Price'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {prevPOPicker && (
+          <div className="modal-backdrop" style={{ zIndex: 90 }}>
+            <div className="modal-card" style={{ maxWidth: 620 }}>
+              <div className="between" style={{ marginBottom: 10 }}>
+                <h2 style={{ margin: 0 }}>Select Items from {prevPOPicker.po.po_number}</h2>
+                <button type="button" className="small" onClick={() => setPrevPOPicker(null)}>Close</button>
+              </div>
+              <div className="sub" style={{ marginBottom: 8 }}>Check the items and details you want to add to your Purchase Order</div>
+              <table>
+                <thead>
+                  <tr>
+                    <th style={{ width: 36 }}></th>
+                    <th>Item</th>
+                    <th>Category</th>
+                    <th>Unit</th>
+                    <th className="num-col">Qty</th>
+                    <th className="num-col">Unit Price</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(prevPOPicker.po.items || []).map((it: any) => {
+                    const checked = prevPOPicker.selectedIds.includes(it.id);
+                    return (
+                      <tr key={it.id}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const nextIds = e.target.checked
+                                ? [...prevPOPicker.selectedIds, it.id]
+                                : prevPOPicker.selectedIds.filter((x) => x !== it.id);
+                              setPrevPOPicker({ ...prevPOPicker, selectedIds: nextIds });
+                            }}
+                          />
+                        </td>
+                        <td><strong>{it.item_name}</strong></td>
+                        <td>{it.category}</td>
+                        <td>{it.unit}</td>
+                        <td className="num-col">{it.qty}</td>
+                        <td className="num-col">{formatMoney(it.unit_cost)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+                <button type="button" onClick={() => setPrevPOPicker(null)}>Cancel</button>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    const picked = (prevPOPicker.po.items || []).filter((it: any) =>
+                      prevPOPicker.selectedIds.includes(it.id)
+                    );
+                    if (picked.length === 0) {
+                      showToast('Select at least one item');
+                      return;
+                    }
+                    const existingNonEmpty = poItems.filter((x) => x.item_name && x.item_name.trim());
+                    setPoItems([
+                      ...existingNonEmpty,
+                      ...picked.map((it: any) => ({
+                        item_name: it.item_name,
+                        category: it.category || 'Reagent',
+                        unit: it.unit || 'kits',
+                        qty: it.qty || 10,
+                        unit_cost: it.unit_cost || 0,
+                        lot_no: '',
+                        expiry_date: '2027-12-31',
+                      })),
+                    ]);
+                    showToast(`Added ${picked.length} item(s) from ${prevPOPicker.po.po_number}`);
+                    setPrevPOPicker(null);
+                  }}
+                >
+                  Add Selected Items ({prevPOPicker.selectedIds.length})
                 </button>
               </div>
             </div>

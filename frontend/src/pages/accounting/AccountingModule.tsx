@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { apiFetch, apiDownload, apiUpload } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { DatePresetFilter } from '../../components/ui/DatePresetFilter';
+import { SearchSelect } from '../../components/ui/SearchSelect';
+import { TestSearchAdd, TestOption } from '../../components/ui/TestSearchAdd';
 import { formatMoney, formatDateTime, exportToXlsx, printSection } from '../../utils/lab';
 
 export const AccountingModule: React.FC = () => {
@@ -16,7 +18,12 @@ export const AccountingModule: React.FC = () => {
   const [selectedDoc, setSelectedDoc] = useState<any>(null);
   const [docCatPct, setDocCatPct] = useState('15');
   const [docCat, setDocCat] = useState('Haematology');
-  const [docDiscBearer, setDocDiscBearer] = useState('Lab');
+  const [docDiscBearer, setDocDiscBearer] = useState('Lab 100%');
+  const [docRateSearch, setDocRateSearch] = useState('');
+  const [docTestRates, setDocTestRates] = useState<Record<number, { rate: string; share_pct: string }>>({});
+  const [panelRateSearch, setPanelRateSearch] = useState('');
+  const [allPkgTests, setAllPkgTests] = useState<TestOption[]>([]);
+  const [pkgSelectedTests, setPkgSelectedTests] = useState<TestOption[]>([]);
   const [centerCatFilter, setCenterCatFilter] = useState('All');
   const [panels, setPanels] = useState<any[]>([]);
   const [selectedPanel, setSelectedPanel] = useState<any>(null);
@@ -25,6 +32,29 @@ export const AccountingModule: React.FC = () => {
   const [newPanelName, setNewPanelName] = useState('');
   const [newPanelCode, setNewPanelCode] = useState('');
   const [newPanelContact, setNewPanelContact] = useState('');
+  const [newPanelDiscount, setNewPanelDiscount] = useState('0');
+  const [panelDiscEdit, setPanelDiscEdit] = useState('0');
+  const [selectedPanelRLId, setSelectedPanelRLId] = useState<string>('');
+  const [showNewPanelRL, setShowNewPanelRL] = useState(false);
+  const [newPanelRLName, setNewPanelRLName] = useState('');
+  const [newPanelRLDisc, setNewPanelRLDisc] = useState('0');
+  const [copyFromPanelRLId, setCopyFromPanelRLId] = useState('');
+  const [copyFromPanelId, setCopyFromPanelId] = useState('');
+  const [ccBills, setCcBills] = useState<any[]>([]);
+  const [ccPayments, setCcPayments] = useState<any[]>([]);
+  const [payCCModal, setPayCCModal] = useState<{ location_id: number; name: string; balance_due: number; amount: string } | null>(null);
+  const [docPayments, setDocPayments] = useState<any[]>([]);
+  const [billGenModal, setBillGenModal] = useState<{
+    mode: 'doctor' | 'cc' | 'doctor_summary' | 'cc_summary';
+    targetId: string;
+    locationId: string;
+    dateFrom: string;
+    dateTo: string;
+    dueDate: string;
+    extraDisc: string;
+    orientation: 'vertical' | 'horizontal';
+    data: any | null;
+  } | null>(null);
   const [packages, setPackages] = useState<any[]>([]);
   const [docProfit, setDocProfit] = useState<any[]>([]);
   const [corporate, setCorporate] = useState<any[]>([]);
@@ -56,6 +86,257 @@ export const AccountingModule: React.FC = () => {
   const loadInvoices = () => apiFetch<any[]>('/invoices').then(setInvoices);
   const loadPayments = () => apiFetch<any[]>('/payments').then(setPayments);
 
+  const loadCCBills = () =>
+    apiFetch<{ bills: any[]; payments: any[] }>('/cc-bills').then((res) => {
+      setCcBills(res.bills || []);
+      setCcPayments(res.payments || []);
+    }).catch(() => {});
+
+  const loadDocPayments = () =>
+    apiFetch<any[]>('/doctor-payments').then(setDocPayments).catch(() => {});
+
+  const renderBillGenModal = () => {
+    if (!billGenModal) return null;
+    const isSummary = billGenModal.mode === 'doctor_summary' || billGenModal.mode === 'cc_summary';
+    const isDoc = billGenModal.mode === 'doctor' || billGenModal.mode === 'doctor_summary';
+    const selLoc = acctLocations.find((l) => String(l.id) === billGenModal.locationId);
+    const extraDiscNum = Number(billGenModal.extraDisc) || 0;
+    const fetchBill = async () => {
+      if (isSummary) {
+        setBillGenModal({
+          ...billGenModal,
+          data: { summaryRows: billGenModal.mode === 'doctor_summary' ? docProfit : ccBills },
+        });
+        return;
+      }
+      if (!billGenModal.targetId) {
+        showToast(isDoc ? 'Select a doctor' : 'Select a collection center');
+        return;
+      }
+      const qs = new URLSearchParams();
+      if (billGenModal.dateFrom) qs.set('date_from', billGenModal.dateFrom);
+      if (billGenModal.dateTo) qs.set('date_to', billGenModal.dateTo);
+      if (isDoc && billGenModal.locationId) qs.set('location_id', billGenModal.locationId);
+      const url = isDoc
+        ? `/doctor-profit/${billGenModal.targetId}/bill?${qs.toString()}`
+        : `/cc-bills/${billGenModal.targetId}/bill?${qs.toString()}`;
+      const res = await apiFetch<any>(url);
+      setBillGenModal({ ...billGenModal, data: res });
+    };
+    const printBillWithOrientation = () => {
+      const styleId = 'dynamic-bill-page-style';
+      let st = document.getElementById(styleId);
+      if (!st) {
+        st = document.createElement('style');
+        st.id = styleId;
+        document.head.appendChild(st);
+      }
+      st.textContent = `@media print { @page { size: ${billGenModal.orientation === 'horizontal' ? 'landscape' : 'portrait'}; margin: 10mm; } }`;
+      printSection('bill-gen-print-sheet');
+    };
+    return (
+      <div className="modal-backdrop">
+        <div className="modal-card" style={{ maxWidth: billGenModal.orientation === 'horizontal' ? 1050 : 820, width: '96%' }}>
+          <div className="between" style={{ marginBottom: 10 }}>
+            <h2 style={{ margin: 0 }}>
+              {billGenModal.mode === 'doctor'
+                ? 'Generate & Print Doctor Bill'
+                : billGenModal.mode === 'cc'
+                  ? 'Generate & Print Collection Center Bill'
+                  : billGenModal.mode === 'doctor_summary'
+                    ? 'Summary Bill — All Doctors'
+                    : 'Summary Bill — All Collection Centers'}
+            </h2>
+            <button type="button" className="small" onClick={() => setBillGenModal(null)}>Close</button>
+          </div>
+
+          <div className="grid4" style={{ gap: 8, marginBottom: 10, alignItems: 'end' }}>
+            {!isSummary && (
+              <div>
+                <label style={{ fontSize: 12, color: 'var(--muted)' }}>{isDoc ? 'Doctor *' : 'Collection Center *'}</label>
+                <SearchSelect
+                  options={
+                    isDoc
+                      ? docProfit.map((d) => ({ value: String(d.doctor_id), label: d.name, sub: `${d.share_pct}%` }))
+                      : ccBills.map((b) => ({ value: String(b.location_id), label: `${b.name} (${b.code})` }))
+                  }
+                  value={billGenModal.targetId}
+                  onChange={(val) => setBillGenModal({ ...billGenModal, targetId: val, data: null })}
+                  placeholder={isDoc ? 'Search doctor...' : 'Search CC...'}
+                />
+              </div>
+            )}
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>CC Header &amp; Footer</label>
+              <select
+                value={billGenModal.locationId}
+                onChange={(e) => setBillGenModal({ ...billGenModal, locationId: e.target.value })}
+                style={{ width: '100%' }}
+              >
+                <option value="">Main Lab Header</option>
+                {acctLocations.map((l) => (
+                  <option key={l.id} value={String(l.id)}>{l.name} ({l.code})</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Date From</label>
+              <input type="date" value={billGenModal.dateFrom} onChange={(e) => setBillGenModal({ ...billGenModal, dateFrom: e.target.value })} style={{ width: '100%' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Date To</label>
+              <input type="date" value={billGenModal.dateTo} onChange={(e) => setBillGenModal({ ...billGenModal, dateTo: e.target.value })} style={{ width: '100%' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Last / Due Date</label>
+              <input type="date" value={billGenModal.dueDate} onChange={(e) => setBillGenModal({ ...billGenModal, dueDate: e.target.value })} style={{ width: '100%' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Extra Discount (Rs)</label>
+              <input type="number" min="0" value={billGenModal.extraDisc} onChange={(e) => setBillGenModal({ ...billGenModal, extraDisc: e.target.value })} style={{ width: '100%' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Layout Orientation</label>
+              <select
+                value={billGenModal.orientation}
+                onChange={(e) => setBillGenModal({ ...billGenModal, orientation: e.target.value as 'vertical' | 'horizontal' })}
+                style={{ width: '100%' }}
+              >
+                <option value="vertical">Vertical (Portrait)</option>
+                <option value="horizontal">Horizontal (Landscape)</option>
+              </select>
+            </div>
+            <div className="row" style={{ gap: 6 }}>
+              <button type="button" className="primary" onClick={fetchBill}>Fetch Bill</button>
+              {billGenModal.data && (
+                <button type="button" onClick={printBillWithOrientation}>Print Bill</button>
+              )}
+            </div>
+          </div>
+
+          {billGenModal.data && (
+            <div
+              id="bill-gen-print-sheet"
+              style={{
+                border: '1px solid var(--border2)',
+                borderRadius: 8,
+                padding: 16,
+                background: '#fff',
+                color: '#111',
+                maxHeight: 420,
+                overflow: 'auto',
+              }}
+            >
+              {/* CC Header */}
+              <div style={{ borderBottom: '2px solid #0f172a', paddingBottom: 8, marginBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <div>
+                  <div style={{ fontSize: 17, fontWeight: 700 }}>{billGenModal.data.header?.lab_name || 'Diagnostic Laboratory'}</div>
+                  <div style={{ fontSize: 12, color: '#334155' }}>
+                    Collection Center: <strong>{selLoc?.name || billGenModal.data.header?.cc_name || 'Main Lab'}</strong>
+                    {(selLoc?.address || billGenModal.data.header?.address) ? ` · ${selLoc?.address || billGenModal.data.header?.address}` : ''}
+                    {(selLoc?.phone || billGenModal.data.header?.phone) ? ` · Tel: ${selLoc?.phone || billGenModal.data.header?.phone}` : ''}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right', fontSize: 12 }}>
+                  <div><strong>{isSummary ? 'SUMMARY BILL' : isDoc ? 'DOCTOR COMMISSION BILL' : 'COLLECTION CENTER BILL'}</strong></div>
+                  <div>Period: {billGenModal.dateFrom} to {billGenModal.dateTo}</div>
+                  {billGenModal.dueDate && <div>Due / Last Date: <strong>{billGenModal.dueDate}</strong></div>}
+                </div>
+              </div>
+
+              {isSummary ? (
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                  <thead>
+                    <tr style={{ background: '#f1f5f9', textAlign: 'left' }}>
+                      <th style={{ padding: 6 }}>{isDoc ? 'Doctor' : 'Collection Center'}</th>
+                      <th style={{ padding: 6 }}>{isDoc ? 'Share %' : 'Invoices'}</th>
+                      <th style={{ padding: 6 }}>{isDoc ? 'Total Profit' : 'Gross Billed'}</th>
+                      <th style={{ padding: 6 }}>{isDoc ? 'Paid' : 'Collected'}</th>
+                      <th style={{ padding: 6 }}>{isDoc ? 'Pending' : 'Balance Due'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(billGenModal.data.summaryRows || []).map((row: any, idx: number) => (
+                      <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                        <td style={{ padding: 6 }}><strong>{row.name}</strong></td>
+                        <td style={{ padding: 6 }}>{isDoc ? `${row.share_pct}%` : row.invoice_count}</td>
+                        <td style={{ padding: 6 }}>{formatMoney(isDoc ? row.total_profit : row.gross_billed)}</td>
+                        <td style={{ padding: 6 }}>{formatMoney(isDoc ? row.paid_amount : row.collected)}</td>
+                        <td style={{ padding: 6 }}><strong>{formatMoney(isDoc ? row.remaining : row.balance_due)}</strong></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <>
+                  {isDoc && billGenModal.data.doctor && (
+                    <div style={{ marginBottom: 8, fontSize: 12.5 }}>
+                      Doctor: <strong>{billGenModal.data.doctor.name}</strong> ({billGenModal.data.doctor.specialization || 'Consultant'}) · Share: <strong>{billGenModal.data.doctor.share_pct}%</strong>
+                    </div>
+                  )}
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
+                    <thead>
+                      <tr style={{ background: '#f1f5f9', textAlign: 'left' }}>
+                        <th style={{ padding: 5 }}>Lab #</th>
+                        <th style={{ padding: 5 }}>MR #</th>
+                        <th style={{ padding: 5 }}>Patient</th>
+                        <th style={{ padding: 5 }}>Tests</th>
+                        <th style={{ padding: 5 }}>Gross</th>
+                        <th style={{ padding: 5 }}>Disc</th>
+                        <th style={{ padding: 5 }}>Net</th>
+                        <th style={{ padding: 5 }}>{isDoc ? 'Doctor Share' : 'Paid / Bal'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(billGenModal.data.rows || []).map((r: any, i: number) => (
+                        <tr key={i} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                          <td style={{ padding: 5 }}>{r.lab_number}</td>
+                          <td style={{ padding: 5 }}>{r.mr_number}</td>
+                          <td style={{ padding: 5 }}>{r.patient_name}</td>
+                          <td style={{ padding: 5 }}>{r.tests}</td>
+                          <td style={{ padding: 5 }}>{formatMoney(r.gross)}</td>
+                          <td style={{ padding: 5 }}>{formatMoney(r.discount)}</td>
+                          <td style={{ padding: 5 }}>{formatMoney(r.net)}</td>
+                          <td style={{ padding: 5 }}>
+                            <strong>{isDoc ? formatMoney(r.doctor_share) : `${formatMoney(r.paid)} / ${formatMoney(r.balance)}`}</strong>
+                          </td>
+                        </tr>
+                      ))}
+                      {(billGenModal.data.rows || []).length === 0 && (
+                        <tr><td colSpan={8} style={{ padding: 12, textAlign: 'center', color: '#64748b' }}>No samples found in this date range.</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                  <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end', gap: 18, fontSize: 12.5 }}>
+                    <span>Gross: <strong>{formatMoney(billGenModal.data.totals?.gross)}</strong></span>
+                    <span>Discounts: <strong>{formatMoney((billGenModal.data.totals?.discount || 0) + extraDiscNum)}</strong></span>
+                    <span>
+                      {isDoc ? 'Net Doctor Share Payable: ' : 'Net Balance Due: '}
+                      <strong>
+                        {formatMoney(
+                          Math.max(
+                            0,
+                            (isDoc ? billGenModal.data.totals?.doctor_share : billGenModal.data.totals?.balance) - extraDiscNum
+                          )
+                        )}
+                      </strong>
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {/* CC Footer */}
+              <div style={{ borderTop: '1px solid #cbd5e1', marginTop: 14, paddingTop: 6, display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#475569' }}>
+                <span>{selLoc?.name || billGenModal.data.header?.cc_name || 'Main Lab'} — Accounts &amp; Billing Department</span>
+                <span>Printed: {new Date().toLocaleString()}</span>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   useEffect(() => {
     if (activeSub === 'invoices') loadInvoices();
     if (activeSub === 'payments') loadPayments();
@@ -64,6 +345,8 @@ export const AccountingModule: React.FC = () => {
         setRateLists(rls);
         if (rls.length > 0) selectRateList(rls[0]);
       });
+      apiFetch<any[]>('/admin/locations').then(setAcctLocations).catch(() => {});
+      loadCCBills();
     }
     if (activeSub === 'doctor-rates') {
       apiFetch<any[]>('/doctors').then((d) => {
@@ -82,12 +365,21 @@ export const AccountingModule: React.FC = () => {
         setPanels(ps);
         if (ps.length > 0) {
           setSelectedPanel(ps[0]);
+          setPanelDiscEdit(String(ps[0].discount_pct ?? 0));
+          setSelectedPanelRLId('');
           apiFetch<any[]>(`/panels/${ps[0].id}/rates`).then(setPanelRates);
         }
       });
     }
-    if (activeSub === 'packages') apiFetch<any[]>('/packages').then(setPackages);
-    if (activeSub === 'doctor-profit') apiFetch<any[]>('/doctor-profit').then(setDocProfit);
+    if (activeSub === 'packages') {
+      apiFetch<any[]>('/packages').then(setPackages);
+      apiFetch<TestOption[]>('/msds/tests').then(setAllPkgTests).catch(() => {});
+    }
+    if (activeSub === 'doctor-profit') {
+      apiFetch<any[]>('/doctor-profit').then(setDocProfit);
+      apiFetch<any[]>('/admin/locations').then(setAcctLocations).catch(() => {});
+      loadDocPayments();
+    }
     if (activeSub === 'corporate') apiFetch<any[]>('/corporate-clients').then(setCorporate);
     if (activeSub === 'summary') {
       apiFetch<any[]>('/admin/locations').then(setAcctLocations).catch(() => {});
@@ -134,12 +426,17 @@ export const AccountingModule: React.FC = () => {
 
   if (activeSub === 'doctor-rates') {
     const pct = Number(docCatPct) || 0;
+    const filteredDocTests = rlRates.filter((r) => {
+      if (!docRateSearch.trim()) return true;
+      const q = docRateSearch.toLowerCase();
+      return r.code.toLowerCase().includes(q) || r.name.toLowerCase().includes(q) || (r.category || '').toLowerCase().includes(q);
+    });
     return (
       <div>
         <div className="between" style={{ marginBottom: 12 }}>
           <div>
             <h1 style={{ margin: 0 }}>Doctor Rate List</h1>
-            <div className="sub" style={{ marginBottom: 0 }}>Doctor Share % applies after you save share for the doctor</div>
+            <div className="sub" style={{ marginBottom: 0 }}>Configure Doctor Share %, open Discount Beared By, and per-test custom rates</div>
           </div>
           <button type="button" onClick={() => navigate('accounting', 'rates')}>← Back to Rate Lists</button>
         </div>
@@ -147,21 +444,21 @@ export const AccountingModule: React.FC = () => {
           <div className="grid4" style={{ alignItems: 'end' }}>
             <div>
               <label style={{ fontSize: 12, color: 'var(--muted)' }}>Doctor</label>
-              <select
-                value={selectedDoc?.id || ''}
-                onChange={(e) => {
-                  const doc = doctors.find((d) => d.id === Number(e.target.value));
+              <SearchSelect
+                options={doctors.map((d) => ({ value: String(d.id), label: d.name, sub: `${d.share_pct ?? 15}%` }))}
+                value={String(selectedDoc?.id || '')}
+                onChange={(val) => {
+                  const doc = doctors.find((d) => d.id === Number(val));
                   setSelectedDoc(doc);
                   if (doc) setDocCatPct(String(doc.share_pct ?? 15));
                 }}
-                style={{ width: '100%' }}
-              >
-                {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-              </select>
+                placeholder="Search doctor..."
+              />
             </div>
             <div>
               <label style={{ fontSize: 12, color: 'var(--muted)' }}>Test Category</label>
               <select value={docCat} onChange={(e) => setDocCat(e.target.value)} style={{ width: '100%' }}>
+                <option>All Categories</option>
                 <option>Haematology</option>
                 <option>Biochemistry</option>
                 <option>Hormones</option>
@@ -170,18 +467,26 @@ export const AccountingModule: React.FC = () => {
             </div>
             <div>
               <label style={{ fontSize: 12, color: 'var(--muted)' }}>Doctor Share %</label>
-              <input type="number" value={docCatPct} onChange={(e) => setDocCatPct(e.target.value)} style={{ width: '100%' }} />
+              <input type="number" step="0.5" value={docCatPct} onChange={(e) => setDocCatPct(e.target.value)} style={{ width: '100%' }} />
             </div>
             <div>
-              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Discount Beared By</label>
-              <select value={docDiscBearer} onChange={(e) => setDocDiscBearer(e.target.value)} style={{ width: '100%' }}>
-                <option value="Lab">Lab (100%)</option>
-                <option value="Doctor">Doctor (100%)</option>
-                <option value="Shared 50/50">Shared (50% Lab / 50% Doctor)</option>
-              </select>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>Discount Beared By (Open Field)</label>
+              <input
+                list="doc-disc-bearer-opts"
+                value={docDiscBearer}
+                onChange={(e) => setDocDiscBearer(e.target.value)}
+                placeholder="e.g. Lab 70% / Doctor 30%"
+                style={{ width: '100%' }}
+              />
+              <datalist id="doc-disc-bearer-opts">
+                <option value="Lab 100%" />
+                <option value="Doctor 100%" />
+                <option value="Lab 50% / Doctor 50%" />
+                <option value="Lab 70% / Doctor 30%" />
+              </datalist>
             </div>
           </div>
-          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <button
               type="button"
               className="primary"
@@ -203,19 +508,89 @@ export const AccountingModule: React.FC = () => {
           </div>
         </div>
         <div className="panel">
+          <div className="between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+            <input
+              value={docRateSearch}
+              onChange={(e) => setDocRateSearch(e.target.value)}
+              placeholder="Search test by code, name, or category..."
+              style={{ minWidth: 280 }}
+            />
+            {selectedRL && (
+              <button
+                type="button"
+                className="small primary"
+                onClick={async () => {
+                  await apiFetch(`/rate-lists/${selectedRL.id}/rates`, {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                      rates: rlRates.map((r) => {
+                        const ov = docTestRates[r.test_id];
+                        return {
+                          test_id: r.test_id,
+                          rate: Number(ov?.rate ?? r.rate ?? r.base_rate),
+                          tat_hours: Number(r.tat_hours || 6),
+                        };
+                      }),
+                    }),
+                  });
+                  showToast('Per-test rates saved');
+                }}
+              >
+                Save Per-Test Rates
+              </button>
+            )}
+          </div>
           <table>
             <thead>
-              <tr><th>Code</th><th>Test</th><th>Category</th><th className="num-col">Standard Rate</th><th className="num-col">Doctor Share ({pct}%)</th></tr>
+              <tr>
+                <th>Code</th>
+                <th>Test</th>
+                <th>Category</th>
+                <th className="num-col">Standard Rate</th>
+                <th style={{ width: 130 }}>Doctor Test Rate (Rs)</th>
+                <th style={{ width: 110 }}>Share %</th>
+                <th className="num-col">Doctor Share (Rs)</th>
+              </tr>
             </thead>
             <tbody>
-              {rlRates.map((r) => {
-                const shareAmt = r.category === docCat ? Math.round((r.base_rate * pct) / 100) : 0;
+              {filteredDocTests.map((r) => {
+                const ov = docTestRates[r.test_id];
+                const testRate = Number(ov?.rate ?? r.rate ?? r.base_rate);
+                const testPct = Number(ov?.share_pct ?? (docCat === 'All Categories' || r.category === docCat ? pct : 0));
+                const shareAmt = Math.round((testRate * testPct) / 100);
                 return (
                   <tr key={r.test_id}>
                     <td><strong>{r.code}</strong></td>
                     <td>{r.name}</td>
                     <td>{r.category}</td>
                     <td className="num-col">{formatMoney(r.base_rate)}</td>
+                    <td>
+                      <input
+                        type="number"
+                        value={ov?.rate ?? String(r.rate ?? r.base_rate)}
+                        onChange={(e) =>
+                          setDocTestRates((prev) => ({
+                            ...prev,
+                            [r.test_id]: { rate: e.target.value, share_pct: prev[r.test_id]?.share_pct ?? String(testPct) },
+                          }))
+                        }
+                        style={{ width: '100%' }}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={ov?.share_pct ?? String(testPct)}
+                        onChange={(e) =>
+                          setDocTestRates((prev) => ({
+                            ...prev,
+                            [r.test_id]: { rate: prev[r.test_id]?.rate ?? String(testRate), share_pct: e.target.value },
+                          }))
+                        }
+                        style={{ width: '100%' }}
+                      />
+                    </td>
                     <td className="num-col"><strong>{formatMoney(shareAmt)}</strong></td>
                   </tr>
                 );
@@ -257,7 +632,10 @@ export const AccountingModule: React.FC = () => {
                   <td>{p.location_name}</td>
                   <td>{p.received_by}</td>
                   <td className="num-col"><strong>{formatMoney(p.amount)}</strong></td>
-                  <td><span className={`tag ${p.approval_status === 'Approved' ? 'green' : 'blue'}`}>{p.approval_status}</span></td>
+                  <td>
+                    <span className={`tag ${p.approval_status === 'Approved' ? 'green' : 'blue'}`}>{p.approval_status}</span>
+                    {p.is_edited && <span className="tag amber" style={{ marginLeft: 6 }} title="This payment was edited">★ Edited</span>}
+                  </td>
                   {(actions.edit_payment || actions.delete_payment) && (
                     <td>
                       <div className="row">
@@ -376,18 +754,17 @@ export const AccountingModule: React.FC = () => {
             <h1 style={{ margin: 0 }}>Collection Center Rates &amp; CC Share</h1>
             <div className="sub" style={{ marginBottom: 0 }}>Select Collection Center from dropdown, edit category-wise rates & TAT</div>
           </div>
-          <select
-            value={selectedRL?.id || ''}
-            onChange={(e) => {
-              const found = rateLists.find((x) => x.id === Number(e.target.value));
-              if (found) selectRateList(found);
-            }}
-            style={{ minWidth: 260 }}
-          >
-            {rateLists.map((rl) => (
-              <option key={rl.id} value={rl.id}>{rl.name}</option>
-            ))}
-          </select>
+          <div style={{ minWidth: 280 }}>
+            <SearchSelect
+              options={rateLists.map((rl) => ({ value: String(rl.id), label: rl.name }))}
+              value={String(selectedRL?.id || '')}
+              onChange={(val) => {
+                const found = rateLists.find((x) => x.id === Number(val));
+                if (found) selectRateList(found);
+              }}
+              placeholder="Search Collection Center..."
+            />
+          </div>
         </div>
 
         {selectedRL && (
@@ -615,31 +992,24 @@ export const AccountingModule: React.FC = () => {
                         <td className="num-col"><strong>{formatMoney(ccAmt)}</strong></td>
                       )}
                       <td>
-                        <select
+                        <input
+                          list="cc-disc-bearer-opts"
                           value={r.discount_beared_by || 'Inherit'}
                           onChange={(e) => {
                             const copy = [...rlRates];
                             copy[idx] = { ...r, discount_beared_by: e.target.value };
                             setRlRates(copy);
                           }}
+                          placeholder="e.g. Lab 70% / CC 30%"
                           style={{ width: '100%' }}
-                        >
-                          <option value="Inherit">Inherit ({labPct}/{ctrPct}%)</option>
-                          <option value="Lab 100%">Lab 100%</option>
-                          <option value="CC 100%">CC 100%</option>
-                          <option value="50/50">50 / 50</option>
-                          <option value="Custom">Custom</option>
-                        </select>
-                        {r.discount_beared_by && !['Inherit', 'Lab 100%', 'CC 100%', '50/50'].includes(r.discount_beared_by) && (
-                          <input
-                            value={r.discount_beared_by === 'Custom' ? '' : r.discount_beared_by}
-                            onChange={(e) =>
-                              setRlRates(rlRates.map((x) => (x.test_id === r.test_id ? { ...x, discount_beared_by: e.target.value || 'Custom' } : x)))
-                            }
-                            placeholder="e.g. Lab 70% / CC 30%"
-                            style={{ width: 130, marginTop: 4, fontSize: 11.5 }}
-                          />
-                        )}
+                        />
+                        <datalist id="cc-disc-bearer-opts">
+                          <option value={`Inherit (${labPct}/${ctrPct}%)`} />
+                          <option value="Lab 100%" />
+                          <option value="CC 100%" />
+                          <option value="50/50" />
+                          <option value="Lab 70% / CC 30%" />
+                        </datalist>
                       </td>
                     </tr>
                       );
@@ -649,6 +1019,176 @@ export const AccountingModule: React.FC = () => {
             </div>
           </>
         )}
+
+        <div className="panel" style={{ marginTop: 16 }}>
+          <div className="between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+            <div className="row" style={{ gap: 8 }}>
+              <h3 style={{ margin: 0 }}>CC Bills &amp; Collection Center Ledger</h3>
+              <span className="pill">{ccBills.length} centers</span>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="small"
+                onClick={() => {
+                  const today = new Date().toISOString().slice(0, 10);
+                  setBillGenModal({
+                    mode: 'cc_summary',
+                    targetId: '',
+                    locationId: acctLocations[0]?.id ? String(acctLocations[0].id) : '',
+                    dateFrom: today,
+                    dateTo: today,
+                    dueDate: '',
+                    extraDisc: '0',
+                    orientation: 'vertical',
+                    data: { summaryRows: ccBills },
+                  });
+                }}
+              >
+                Print Summary CC Bill
+              </button>
+              <button
+                type="button"
+                className="small primary"
+                onClick={() => {
+                  const today = new Date().toISOString().slice(0, 10);
+                  const firstId = ccBills[0]?.location_id ? String(ccBills[0].location_id) : '';
+                  setBillGenModal({
+                    mode: 'cc',
+                    targetId: firstId,
+                    locationId: firstId,
+                    dateFrom: today,
+                    dateTo: today,
+                    dueDate: '',
+                    extraDisc: '0',
+                    orientation: 'vertical',
+                    data: null,
+                  });
+                }}
+              >
+                Generate / Print CC Bill
+              </button>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Collection Center</th>
+                <th className="num-col">Invoices</th>
+                <th className="num-col">Gross Billed</th>
+                <th className="num-col">Collected</th>
+                <th className="num-col">CC Paid</th>
+                <th className="num-col">Balance Due</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ccBills.map((b) => (
+                <tr key={b.location_id}>
+                  <td><strong>{b.code}</strong></td>
+                  <td>{b.name}</td>
+                  <td className="num-col">{b.invoice_count}</td>
+                  <td className="num-col">{formatMoney(b.gross_billed)}</td>
+                  <td className="num-col">{formatMoney(b.collected)}</td>
+                  <td className="num-col">{formatMoney(b.cc_paid)}</td>
+                  <td className="num-col"><strong>{formatMoney(b.balance_due)}</strong></td>
+                  <td>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button
+                        type="button"
+                        className="small primary"
+                        onClick={() => setPayCCModal({ location_id: b.location_id, name: b.name, balance_due: b.balance_due || 0, amount: String(Math.max(0, b.balance_due || 0)) })}
+                      >
+                        Pay CC Bill
+                      </button>
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={() => {
+                          const today = new Date().toISOString().slice(0, 10);
+                          setBillGenModal({
+                            mode: 'cc',
+                            targetId: String(b.location_id),
+                            locationId: String(b.location_id),
+                            dateFrom: today,
+                            dateTo: today,
+                            dueDate: '',
+                            extraDisc: '0',
+                            orientation: 'vertical',
+                            data: null,
+                          });
+                        }}
+                      >
+                        Bill
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h4 style={{ marginTop: 16, marginBottom: 8 }}>CC Payment Records ({ccPayments.length})</h4>
+          <table>
+            <thead>
+              <tr><th>ID</th><th>Description</th><th className="num-col">Amount</th><th>Paid At</th></tr>
+            </thead>
+            <tbody>
+              {ccPayments.length === 0 ? (
+                <tr><td colSpan={4} style={{ color: 'var(--muted)' }}>No CC payments recorded yet.</td></tr>
+              ) : (
+                ccPayments.map((p) => (
+                  <tr key={p.id}>
+                    <td>#{p.id}</td>
+                    <td>{p.description}</td>
+                    <td className="num-col"><strong>{formatMoney(p.amount)}</strong></td>
+                    <td>{formatDateTime(p.paid_at)}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {payCCModal && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 420 }}>
+              <div className="between" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0 }}>Record CC Bill Payment</h2>
+                <button type="button" className="small" onClick={() => setPayCCModal(null)}>Close</button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const amt = Number(payCCModal.amount);
+                  if (!amt || amt <= 0) return;
+                  try {
+                    await apiFetch(`/cc-bills/${payCCModal.location_id}/pay`, {
+                      method: 'POST',
+                      body: JSON.stringify({ amount: amt }),
+                    });
+                    showToast(`Recorded Rs ${amt} CC payment for ${payCCModal.name}`);
+                    setPayCCModal(null);
+                    loadCCBills();
+                  } catch (err: any) {
+                    showToast(err.message || 'Failed to record CC payment');
+                  }
+                }}
+              >
+                <p style={{ marginTop: 0, fontSize: 13 }}>Collection Center: <strong>{payCCModal.name}</strong> · Due: <strong>{formatMoney(payCCModal.balance_due)}</strong></p>
+                <label>
+                  Payment Amount *
+                  <input type="number" min={1} step="0.01" value={payCCModal.amount} onChange={(e) => setPayCCModal({ ...payCCModal, amount: e.target.value })} required />
+                </label>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button type="button" onClick={() => setPayCCModal(null)}>Cancel</button>
+                  <button type="submit" className="primary">Confirm CC Payment</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+        {renderBillGenModal()}
         {bulkPctModal && (
           <div className="modal-backdrop">
             <div className="modal-card" style={{ maxWidth: 420 }}>
@@ -736,43 +1276,142 @@ export const AccountingModule: React.FC = () => {
           </div>
           <button type="button" className="primary" onClick={() => setShowNewPanel(true)}>+ New Panel</button>
         </div>
-        <div className="row" style={{ marginBottom: 12 }}>
-          <select
-            value={selectedPanel?.id || ''}
-            onChange={(e) => {
-              const p = panels.find((x) => x.id === Number(e.target.value));
-              setSelectedPanel(p);
-              if (p) apiFetch<any[]>(`/panels/${p.id}/rates`).then(setPanelRates);
-            }}
-            style={{ minWidth: 260 }}
-          >
-            {panels.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
-          </select>
-          {selectedPanel && (
-            <button
-              type="button"
-              className="primary"
-              onClick={async () => {
-                await apiFetch(`/panels/${selectedPanel.id}/rates`, {
-                  method: 'PUT',
-                  body: JSON.stringify({
-                    rates: panelRates.map((pr) => ({ test_id: pr.test_id, rate: Number(pr.rate), is_included: pr.is_included })),
-                  }),
-                });
-                showToast(`Saved ${selectedPanel.name} rates & exclusions`);
+        <div className="row" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ minWidth: 260 }}>
+            <SearchSelect
+              options={panels.map((p) => ({ value: String(p.id), label: `${p.name} (${p.code}) — ${p.discount_pct || 0}% disc` }))}
+              value={String(selectedPanel?.id || '')}
+              onChange={(val) => {
+                const p = panels.find((x) => x.id === Number(val));
+                setSelectedPanel(p);
+                setPanelDiscEdit(String(p?.discount_pct ?? 0));
+                setSelectedPanelRLId('');
+                if (p) apiFetch<any[]>(`/panels/${p.id}/rates`).then(setPanelRates);
               }}
-            >
-              Save Panel Rates
-            </button>
+              placeholder="Search Panel..."
+            />
+          </div>
+          {selectedPanel && (
+            <>
+              <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                <label style={{ fontSize: 12, color: 'var(--muted)' }}>Panel Discount %</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  value={panelDiscEdit}
+                  onChange={(e) => setPanelDiscEdit(e.target.value)}
+                  style={{ width: 76 }}
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const updated = await apiFetch<any>(`/panels/${selectedPanel.id}`, {
+                      method: 'PUT',
+                      body: JSON.stringify({ discount_pct: Number(panelDiscEdit || 0) }),
+                    });
+                    setPanels(panels.map((x) => (x.id === selectedPanel.id ? { ...x, discount_pct: updated.discount_pct } : x)));
+                    setSelectedPanel({ ...selectedPanel, discount_pct: updated.discount_pct });
+                    showToast(`Updated ${selectedPanel.name} discount to ${updated.discount_pct}%`);
+                  }}
+                >
+                  Save Discount %
+                </button>
+              </div>
+              <div style={{ minWidth: 220 }}>
+                <SearchSelect
+                  options={[
+                    { value: '', label: `${selectedPanel.name} — Default Rate List` },
+                    ...((selectedPanel.rate_lists || []).map((rl: any) => ({
+                      value: String(rl.id),
+                      label: `${rl.name} (${rl.discount_pct || 0}% disc)`,
+                    }))),
+                  ]}
+                  value={selectedPanelRLId}
+                  onChange={async (val) => {
+                    setSelectedPanelRLId(val);
+                    if (!val) {
+                      apiFetch<any[]>(`/panels/${selectedPanel.id}/rates`).then(setPanelRates);
+                    } else {
+                      const rlRatesRes = await apiFetch<any[]>(`/rate-lists/${val}/rates`);
+                      setPanelRates(
+                        rlRatesRes.map((r) => ({
+                          test_id: r.test_id,
+                          code: r.code,
+                          name: r.name,
+                          category: r.category,
+                          base_rate: r.base_rate,
+                          rate: r.rate,
+                          is_included: true,
+                        }))
+                      );
+                    }
+                  }}
+                  placeholder="Select Panel Rate List..."
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewPanelRLName('');
+                  setNewPanelRLDisc(String(selectedPanel.discount_pct ?? 0));
+                  setCopyFromPanelRLId('');
+                  setCopyFromPanelId(String(selectedPanel.id));
+                  setShowNewPanelRL(true);
+                }}
+              >
+                + New / Copy Rate List
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={async () => {
+                  if (selectedPanelRLId) {
+                    await apiFetch(`/rate-lists/${selectedPanelRLId}/rates`, {
+                      method: 'PUT',
+                      body: JSON.stringify({
+                        rates: panelRates.map((pr) => ({ test_id: pr.test_id, rate: Number(pr.rate), tat_hours: 6 })),
+                      }),
+                    });
+                    showToast('Saved Panel Rate List rates');
+                  } else {
+                    await apiFetch(`/panels/${selectedPanel.id}/rates`, {
+                      method: 'PUT',
+                      body: JSON.stringify({
+                        rates: panelRates.map((pr) => ({ test_id: pr.test_id, rate: Number(pr.rate), is_included: pr.is_included })),
+                      }),
+                    });
+                    showToast(`Saved ${selectedPanel.name} rates & exclusions`);
+                  }
+                }}
+              >
+                Save Panel Rates
+              </button>
+            </>
           )}
         </div>
         <div className="panel">
+          <div className="between" style={{ marginBottom: 10 }}>
+            <input
+              value={panelRateSearch}
+              onChange={(e) => setPanelRateSearch(e.target.value)}
+              placeholder="Search panel tests by code, name, or category..."
+              style={{ minWidth: 280 }}
+            />
+          </div>
           <table>
             <thead>
               <tr><th>Included</th><th>Code</th><th>Test Name</th><th>Category</th><th className="num-col">Base Rate</th><th style={{ width: 140 }}>Panel Rate (Rs)</th></tr>
             </thead>
             <tbody>
-              {panelRates.map((pr, idx) => (
+              {panelRates
+                .filter((pr) => {
+                  if (!panelRateSearch.trim()) return true;
+                  const q = panelRateSearch.toLowerCase();
+                  return pr.code.toLowerCase().includes(q) || pr.name.toLowerCase().includes(q) || (pr.category || '').toLowerCase().includes(q);
+                })
+                .map((pr, idx) => (
                 <tr key={pr.test_id} style={{ opacity: pr.is_included ? 1 : 0.55 }}>
                   <td>
                     <input
@@ -816,6 +1455,7 @@ export const AccountingModule: React.FC = () => {
                 <input placeholder="Panel Name *" value={newPanelName} onChange={(e) => setNewPanelName(e.target.value)} />
                 <input placeholder="Panel Code (e.g. PNL-EFU) *" value={newPanelCode} onChange={(e) => setNewPanelCode(e.target.value)} />
                 <input placeholder="Contact / Email" value={newPanelContact} onChange={(e) => setNewPanelContact(e.target.value)} />
+                <input type="number" min={0} max={100} step="0.5" placeholder="Default Discount %" value={newPanelDiscount} onChange={(e) => setNewPanelDiscount(e.target.value)} />
                 <div className="row" style={{ justifyContent: 'flex-end' }}>
                   <button type="button" onClick={() => setShowNewPanel(false)}>Cancel</button>
                   <button
@@ -824,20 +1464,112 @@ export const AccountingModule: React.FC = () => {
                     onClick={async () => {
                       const created = await apiFetch<any>('/panels', {
                         method: 'POST',
-                        body: JSON.stringify({ name: newPanelName, code: newPanelCode, contact: newPanelContact }),
+                        body: JSON.stringify({
+                          name: newPanelName,
+                          code: newPanelCode,
+                          contact: newPanelContact,
+                          discount_pct: Number(newPanelDiscount || 0),
+                        }),
                       });
                       setShowNewPanel(false);
                       setNewPanelName('');
                       setNewPanelCode('');
                       setNewPanelContact('');
+                      setNewPanelDiscount('0');
                       showToast(`Panel ${created.name} created`);
                       const ps = await apiFetch<any[]>('/panels');
                       setPanels(ps);
-                      setSelectedPanel(created);
+                      const found = ps.find((x) => x.id === created.id) || created;
+                      setSelectedPanel(found);
+                      setPanelDiscEdit(String(found.discount_pct ?? 0));
+                      setSelectedPanelRLId('');
                       apiFetch<any[]>(`/panels/${created.id}/rates`).then(setPanelRates);
                     }}
                   >
                     Create Panel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+        {showNewPanelRL && selectedPanel && (
+          <div className="modal-backdrop">
+            <div className="modal-card" style={{ maxWidth: 460 }}>
+              <div className="between" style={{ marginBottom: 10 }}>
+                <h2 style={{ margin: 0 }}>New / Copy Rate List for {selectedPanel.name}</h2>
+                <button type="button" className="small" onClick={() => setShowNewPanelRL(false)}>Close</button>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <label>
+                  Rate List Name *
+                  <input placeholder="e.g. Executive Tier 2026" value={newPanelRLName} onChange={(e) => setNewPanelRLName(e.target.value)} />
+                </label>
+                <label>
+                  Rate List Discount %
+                  <input type="number" min={0} max={100} step="0.5" value={newPanelRLDisc} onChange={(e) => setNewPanelRLDisc(e.target.value)} />
+                </label>
+                <label>
+                  Copy Rates From Panel (optional)
+                  <select value={copyFromPanelId} onChange={(e) => setCopyFromPanelId(e.target.value)}>
+                    <option value="">-- Don't copy from panel --</option>
+                    {panels.map((p) => (
+                      <option key={p.id} value={String(p.id)}>{p.name} ({p.code})</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Or Copy From Existing Panel Rate List (optional)
+                  <select value={copyFromPanelRLId} onChange={(e) => setCopyFromPanelRLId(e.target.value)}>
+                    <option value="">-- None --</option>
+                    {panels.flatMap((p) =>
+                      (p.rate_lists || []).map((rl: any) => (
+                        <option key={rl.id} value={String(rl.id)}>{p.name} → {rl.name}</option>
+                      ))
+                    )}
+                  </select>
+                </label>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                  <button type="button" onClick={() => setShowNewPanelRL(false)}>Cancel</button>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={async () => {
+                      if (!newPanelRLName.trim()) {
+                        showToast('Rate list name is required');
+                        return;
+                      }
+                      const createdRL = await apiFetch<any>(`/panels/${selectedPanel.id}/rate-lists`, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          name: newPanelRLName.trim(),
+                          discount_pct: Number(newPanelRLDisc || 0),
+                          copy_from_rate_list_id: copyFromPanelRLId ? Number(copyFromPanelRLId) : null,
+                          copy_from_panel_id: !copyFromPanelRLId && copyFromPanelId ? Number(copyFromPanelId) : null,
+                        }),
+                      });
+                      setShowNewPanelRL(false);
+                      showToast(`Created rate list "${createdRL.name}" under ${selectedPanel.name}`);
+                      const ps = await apiFetch<any[]>('/panels');
+                      setPanels(ps);
+                      const updatedPanel = ps.find((x) => x.id === selectedPanel.id);
+                      if (updatedPanel) setSelectedPanel(updatedPanel);
+                      setSelectedPanelRLId(String(createdRL.id));
+                      const rlRatesRes = await apiFetch<any[]>(`/rate-lists/${createdRL.id}/rates`);
+                      setPanelRates(
+                        rlRatesRes.map((r) => ({
+                          test_id: r.test_id,
+                          code: r.code,
+                          name: r.name,
+                          category: r.category,
+                          base_rate: r.base_rate,
+                          rate: r.rate,
+                          is_included: true,
+                        }))
+                      );
+                    }}
+                  >
+                    Create Rate List
                   </button>
                 </div>
               </div>
@@ -859,7 +1591,10 @@ export const AccountingModule: React.FC = () => {
           <button
             type="button"
             className="primary"
-            onClick={() => setNewPkgModal({ name: '', code: '', discount_pct: '15' })}
+            onClick={() => {
+              setPkgSelectedTests([]);
+              setNewPkgModal({ name: '', code: '', discount_pct: '15' });
+            }}
           >
             + New Package
           </button>
@@ -938,7 +1673,7 @@ export const AccountingModule: React.FC = () => {
         </div>
         {newPkgModal && (
           <div className="modal-backdrop">
-            <div className="modal-card" style={{ maxWidth: 440 }}>
+            <div className="modal-card" style={{ maxWidth: 560 }}>
               <div className="between" style={{ marginBottom: 12 }}>
                 <h2 style={{ margin: 0 }}>New Health Package</h2>
                 <button type="button" className="small" onClick={() => setNewPkgModal(null)}>Close</button>
@@ -947,9 +1682,12 @@ export const AccountingModule: React.FC = () => {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!newPkgModal.name.trim() || !newPkgModal.code.trim()) return;
+                  if (pkgSelectedTests.length === 0) {
+                    showToast('Please search and add at least one test to the package');
+                    return;
+                  }
                   try {
-                    const testsList = await apiFetch<any[]>('/msds/tests');
-                    const testIds = testsList.slice(0, 3).map((t) => t.id);
+                    const testIds = pkgSelectedTests.map((t) => t.id);
                     await apiFetch('/packages', {
                       method: 'POST',
                       body: JSON.stringify({
@@ -961,6 +1699,7 @@ export const AccountingModule: React.FC = () => {
                     });
                     showToast(`Package '${newPkgModal.name.trim()}' created`);
                     setNewPkgModal(null);
+                    setPkgSelectedTests([]);
                     apiFetch<any[]>('/packages').then(setPackages);
                   } catch (err: any) {
                     showToast(err.message || 'Failed to create package');
@@ -978,8 +1717,21 @@ export const AccountingModule: React.FC = () => {
                   </label>
                   <label>
                     Discount %
-                    <input type="number" min={0} max={100} value={newPkgModal.discount_pct} onChange={(e) => setNewPkgModal({ ...newPkgModal, discount_pct: e.target.value })} />
+                    <input type="number" min={0} max={100} step="0.5" value={newPkgModal.discount_pct} onChange={(e) => setNewPkgModal({ ...newPkgModal, discount_pct: e.target.value })} />
                   </label>
+                  <div>
+                    <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Search &amp; Add Tests to Package *</label>
+                    <TestSearchAdd
+                      allTests={allPkgTests}
+                      selectedTests={pkgSelectedTests}
+                      onAdd={(t) => {
+                        if (!pkgSelectedTests.some((x) => x.id === t.id)) {
+                          setPkgSelectedTests([...pkgSelectedTests, t]);
+                        }
+                      }}
+                      onRemove={(id) => setPkgSelectedTests(pkgSelectedTests.filter((x) => x.id !== id))}
+                    />
+                  </div>
                 </div>
                 <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
                   <button type="button" onClick={() => setNewPkgModal(null)}>Cancel</button>
@@ -996,8 +1748,54 @@ export const AccountingModule: React.FC = () => {
   if (activeSub === 'doctor-profit') {
     return (
       <div>
-        <h1>Doctor Bills &amp; Profit Ledger</h1>
-        <div className="sub">Commission calculation, bills generated, payments made and remaining balance</div>
+        <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h1 style={{ margin: 0 }}>Doctor Bills &amp; Profit Ledger</h1>
+            <div className="sub" style={{ marginBottom: 0 }}>Commission calculation, payments made, itemized doctor bills &amp; summary</div>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => {
+                const today = new Date().toISOString().slice(0, 10);
+                setBillGenModal({
+                  mode: 'doctor_summary',
+                  targetId: '',
+                  locationId: acctLocations[0]?.id ? String(acctLocations[0].id) : '',
+                  dateFrom: today,
+                  dateTo: today,
+                  dueDate: '',
+                  extraDisc: '0',
+                  orientation: 'vertical',
+                  data: { summaryRows: docProfit },
+                });
+              }}
+            >
+              Print Summary Bill (All Doctors)
+            </button>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                const today = new Date().toISOString().slice(0, 10);
+                const firstDoc = docProfit[0]?.doctor_id ? String(docProfit[0].doctor_id) : '';
+                setBillGenModal({
+                  mode: 'doctor',
+                  targetId: firstDoc,
+                  locationId: acctLocations[0]?.id ? String(acctLocations[0].id) : '',
+                  dateFrom: today,
+                  dateTo: today,
+                  dueDate: '',
+                  extraDisc: '0',
+                  orientation: 'vertical',
+                  data: null,
+                });
+              }}
+            >
+              Generate / Print Doctor Bill
+            </button>
+          </div>
+        </div>
         <div className="panel">
           <table>
             <thead>
@@ -1022,13 +1820,55 @@ export const AccountingModule: React.FC = () => {
                       >
                         Pay Bill
                       </button>
-                      <button type="button" className="small" onClick={() => window.print()}>
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={() => {
+                          const today = new Date().toISOString().slice(0, 10);
+                          setBillGenModal({
+                            mode: 'doctor',
+                            targetId: String(d.doctor_id),
+                            locationId: acctLocations[0]?.id ? String(acctLocations[0].id) : '',
+                            dateFrom: today,
+                            dateTo: today,
+                            dueDate: '',
+                            extraDisc: '0',
+                            orientation: 'vertical',
+                            data: null,
+                          });
+                        }}
+                      >
                         Print Bill
                       </button>
                     </div>
                   </td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="panel" style={{ marginTop: 16 }}>
+          <div className="between" style={{ marginBottom: 8 }}>
+            <h3 style={{ margin: 0 }}>Doctor Payment Records</h3>
+            <span className="pill">{docPayments.length} records</span>
+          </div>
+          <table>
+            <thead>
+              <tr><th>ID</th><th>Description</th><th className="num-col">Amount</th><th>Paid At</th></tr>
+            </thead>
+            <tbody>
+              {docPayments.length === 0 ? (
+                <tr><td colSpan={4} style={{ color: 'var(--muted)' }}>No doctor payments recorded yet.</td></tr>
+              ) : (
+                docPayments.map((p) => (
+                  <tr key={p.id}>
+                    <td>#{p.id}</td>
+                    <td>{p.description}</td>
+                    <td className="num-col"><strong>{formatMoney(p.amount)}</strong></td>
+                    <td>{formatDateTime(p.paid_at)}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -1052,6 +1892,7 @@ export const AccountingModule: React.FC = () => {
                     showToast(`Recorded Rs ${amt} payment to ${payDocModal.name}`);
                     setPayDocModal(null);
                     apiFetch<any[]>('/doctor-profit').then(setDocProfit);
+                    loadDocPayments();
                   } catch (err: any) {
                     showToast(err.message || 'Failed to record payment');
                   }
@@ -1070,6 +1911,7 @@ export const AccountingModule: React.FC = () => {
             </div>
           </div>
         )}
+        {renderBillGenModal()}
       </div>
     );
   }

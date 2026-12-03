@@ -633,7 +633,7 @@ export const ReportsModule: React.FC = () => {
 
   const logoSlots = [
     { key: 'lab_logo', label: 'Lab Logo' },
-    { key: 'phc_logo', label: 'PHC Logo' },
+    { key: 'phc_logo', label: 'Health Care Commission Logo' },
     { key: 'assoc_1', label: 'Association Logo 1' },
     { key: 'assoc_2', label: 'Association Logo 2' },
     { key: 'assoc_3', label: 'Association Logo 3' },
@@ -727,9 +727,9 @@ export const ReportsModule: React.FC = () => {
                   }}
                 >
                   {logos.phc_logo ? (
-                    <img src={logos.phc_logo} alt="PHC" style={{ maxHeight: compact ? 34 : 44, objectFit: 'contain' }} />
+                    <img src={logos.phc_logo} alt="HCC" style={{ maxHeight: compact ? 34 : 44, objectFit: 'contain' }} />
                   ) : (
-                    'PHC LOGO'
+                    'HCC LOGO'
                   )}
                   {logos.assoc_1 && <img src={logos.assoc_1} alt="A1" style={{ maxHeight: 30, objectFit: 'contain' }} />}
                   {logos.assoc_2 && <img src={logos.assoc_2} alt="A2" style={{ maxHeight: 30, objectFit: 'contain' }} />}
