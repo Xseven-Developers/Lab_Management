@@ -136,19 +136,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
           <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--accent)', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
             Lab Software
           </div>
-          {user.role_code === 'super' ? (
-            <select
-              value={selectedLocationId ? String(selectedLocationId) : ''}
-              onChange={(e) => setSelectedLocationId(e.target.value ? Number(e.target.value) : null)}
-              title="Select Collection Center (Super Admin only)"
-              style={{ minHeight: 30, fontSize: 12, fontWeight: 600 }}
-            >
-              <option value="">All Centers ({user.location_name})</option>
-              {locations.map((loc) => (
-                <option key={loc.id} value={String(loc.id)}>{loc.name} ({loc.code})</option>
-              ))}
-            </select>
-          ) : (
+          {user.role_code !== 'super' && (
             <span className="tag blue hide-sm" title="Collection Center is locked for your role">{user.location_name}</span>
           )}
         </div>

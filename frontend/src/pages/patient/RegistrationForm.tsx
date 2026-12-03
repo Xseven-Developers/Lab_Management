@@ -61,8 +61,10 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
     try { return JSON.parse(localStorage.getItem('offline_reg_queue') || '[]'); } catch { return []; }
   });
   const [saving, setSaving] = useState(false);
-  const [nextMR, setNextMR] = useState('MR-Next');
-  const [nextLab, setNextLab] = useState('LAB-Next');
+  const [nextMR, setNextMR] = useState('MR-Current');
+  const [nextLab, setNextLab] = useState('LAB-Current');
+  const [locations, setLocations] = useState<any[]>([]);
+  const [regLocationId, setRegLocationId] = useState<string>(user?.location_id ? String(user.location_id) : '');
 
   useEffect(() => {
     Promise.all([
@@ -72,11 +74,14 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
       apiFetch<any[]>('/admin/registration-fields'),
       apiFetch<any[]>('/packages').catch(() => []),
       apiFetch<any[]>('/admin/numbering').catch(() => []),
-    ]).then(([t, d, p, f, pkgs, nums]) => {
+      apiFetch<any[]>('/admin/locations').catch(() => []),
+    ]).then(([t, d, p, f, pkgs, nums, locs]) => {
       setTests(t);
       setDoctors(d);
       setPanels(p);
       setPackages(pkgs || []);
+      setLocations(locs || []);
+      if (!regLocationId && user?.location_id) setRegLocationId(String(user.location_id));
       const fmap: Record<string, string> = {};
       f.forEach((x) => (fmap[x.field_key] = x.visibility));
       setFields(fmap);
@@ -237,6 +242,7 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
       priority,
       collection_type: collectionType,
       sample_collected_now: sampleCollectedNow,
+      location_id: regLocationId ? Number(regLocationId) : null,
       test_ids: selectedTests.map((t) => t.id),
       discount_type: 'amount',
       discount_value: discAmt,
@@ -279,21 +285,37 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
           <button type="button" className="small primary" onClick={syncOfflineQueue}>Sync Offline Queue</button>
         </div>
       )}
-      {/* Live Summary Strip */}
+      {/* Live Summary Strip — fixed/sticky on scroll */}
       <div
         className="between"
         style={{
+          position: 'sticky',
+          top: 54,
+          zIndex: 30,
           background: 'var(--accent-bg)',
           border: '1px solid var(--border)',
           borderRadius: 8,
           padding: '10px 14px',
+          boxShadow: '0 4px 12px rgba(15, 23, 42, 0.08)',
         }}
       >
-        <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <strong>{name || 'New Patient'}</strong> · {selectedTests.length} test(s) ·{' '}
           <span className={`tag ${priority === 'Urgent' ? 'red' : 'blue'}`}>{priority}</span>
-          <span className="tag" style={{ background: '#fff', border: '1px solid var(--border)' }}>Next MR: <strong>{nextMR}</strong></span>
-          <span className="tag" style={{ background: '#fff', border: '1px solid var(--border)' }}>Next Lab No: <strong>{nextLab}</strong></span>
+          <span className="tag" style={{ background: '#fff', border: '1px solid var(--border)' }}>MR #: <strong>{nextMR}</strong></span>
+          <span className="tag" style={{ background: '#fff', border: '1px solid var(--border)' }}>Lab #: <strong>{nextLab}</strong></span>
+          {user?.role_code === 'super' && locations.length > 0 ? (
+            <div style={{ minWidth: 210 }}>
+              <SearchSelect
+                options={locations.map((loc) => ({ value: String(loc.id), label: `CC: ${loc.name} (${loc.code})` }))}
+                value={regLocationId}
+                onChange={(val) => setRegLocationId(val)}
+                placeholder="Select Collection Center..."
+              />
+            </div>
+          ) : (
+            <span className="tag blue">CC: {user?.location_name || 'Main Lab'}</span>
+          )}
         </div>
         <div className="row" style={{ gap: 16 }}>
           <span>Subtotal: <strong>{formatMoney(subtotal)}</strong></span>

@@ -50,6 +50,7 @@ def list_stock_items(
             "qty_received": float(b.qty_received),
             "qty_available": float(b.qty_available),
             "unit_cost": float(b.unit_cost),
+            "item_unit_price": float(getattr(item, "unit_price", 0) or b.unit_cost or 0),
             "supplier_name": item.supplier.name if item.supplier else "",
             "linked_tests": [
                 {"test_id": l.test_id, "code": l.test.code, "name": l.test.name, "qty_per_test": float(l.qty_per_test)}
@@ -79,9 +80,17 @@ def add_stock(payload: AddStockRequest, user: User = Depends(get_current_user), 
 
     item = db.query(StockItem).filter(StockItem.lab_id == user.lab_id, StockItem.name == payload.name.strip()).first()
     if not item:
-        item = StockItem(lab_id=user.lab_id, name=payload.name.strip(), category=payload.category, unit=payload.unit)
+        item = StockItem(
+            lab_id=user.lab_id,
+            name=payload.name.strip(),
+            category=payload.category,
+            unit=payload.unit,
+            unit_price=Decimal(str(payload.unit_cost)),
+        )
         db.add(item)
         db.flush()
+    elif payload.unit_cost > 0:
+        item.unit_price = Decimal(str(payload.unit_cost))
 
     qty = Decimal(str(payload.qty))
     batch = StockBatch(
@@ -278,6 +287,9 @@ def list_purchase_orders(user: User = Depends(get_current_user), db: Session = D
             "status": po.status,
             "order_date": po.order_date.isoformat(),
             "expected_date": po.expected_date.isoformat() if po.expected_date else None,
+            "invoice_number": getattr(po, "invoice_number", None),
+            "shipment_charges": float(getattr(po, "shipment_charges", 0) or 0),
+            "other_charges": float(getattr(po, "other_charges", 0) or 0),
             "total_amount": float(po.total_amount),
             "notes": po.notes,
             "items": [
@@ -287,6 +299,7 @@ def list_purchase_orders(user: User = Depends(get_current_user), db: Session = D
                     "category": it.category,
                     "unit": it.unit,
                     "qty": float(it.qty),
+                    "received_qty": float(getattr(it, "received_qty", 0) or 0),
                     "unit_cost": float(it.unit_cost),
                     "lot_no": it.lot_no,
                     "expiry_date": it.expiry_date.isoformat() if it.expiry_date else None,
@@ -361,15 +374,71 @@ def create_purchase_order(payload: POCreateIn, user: User = Depends(get_current_
     return {"id": po.id, "po_number": po.po_number, "total_amount": float(po.total_amount)}
 
 
+class POReceiveItemIn(BaseModel):
+    item_id: int
+    receive_qty: float
+    batch_no: Optional[str] = None
+    expiry_date: Optional[str] = None
+    unit_cost: Optional[float] = None
+
+
+class POReceiveIn(BaseModel):
+    invoice_number: Optional[str] = None
+    shipment_charges: float = 0.0
+    other_charges: float = 0.0
+    action_mode: str = "receive_stock_price"  # receive | receive_price | receive_stock_price
+    items: Optional[List[POReceiveItemIn]] = None
+
+
 @router.post("/purchase-orders/{po_id}/receive")
-def receive_purchase_order(po_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def receive_purchase_order(
+    po_id: int,
+    payload: Optional[POReceiveIn] = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id, PurchaseOrder.lab_id == user.lab_id).first()
     if not po:
         raise HTTPException(status_code=404, detail="Purchase order not found")
-    if po.status != "Ordered":
+    if po.status in ("Received", "Cancelled"):
         raise HTTPException(status_code=400, detail=f"Purchase order is already {po.status}")
 
+    action_mode = payload.action_mode if payload else "receive_stock_price"
+    update_stock = action_mode in ("receive", "receive_stock_price")
+    update_price = action_mode in ("receive_price", "receive_stock_price")
+
+    item_map = {it.item_id: it for it in (payload.items or [])} if payload and payload.items else None
+    shipment_amt = Decimal("0.00")
+
     for it in po.items:
+        already = Decimal(str(getattr(it, "received_qty", 0) or 0))
+        remaining = max(Decimal("0.00"), Decimal(str(it.qty)) - already)
+        if item_map is not None:
+            pin = item_map.get(it.id)
+            if not pin or pin.receive_qty <= 0:
+                continue
+            recv_qty = Decimal(str(pin.receive_qty))
+            if recv_qty > remaining:
+                raise HTTPException(status_code=400, detail=f"Receiving qty for {it.item_name} exceeds remaining ({remaining})")
+            batch_no = (pin.batch_no or "").strip() or it.lot_no or f"{po.po_number}-LOT"
+            exp_date = date.fromisoformat(pin.expiry_date) if pin.expiry_date else (it.expiry_date or (date.today() + timedelta(days=365)))
+            unit_cost = Decimal(str(pin.unit_cost)) if pin.unit_cost is not None else Decimal(str(it.unit_cost))
+        else:
+            recv_qty = remaining
+            if recv_qty <= 0:
+                continue
+            batch_no = it.lot_no or f"{po.po_number}-LOT"
+            exp_date = it.expiry_date or (date.today() + timedelta(days=365))
+            unit_cost = Decimal(str(it.unit_cost))
+
+        it.received_qty = already + recv_qty
+        it.lot_no = batch_no
+        it.expiry_date = exp_date
+        if update_price:
+            it.unit_cost = unit_cost
+
+        shipment_amt += recv_qty * unit_cost
+
         item = db.query(StockItem).filter(StockItem.lab_id == user.lab_id, StockItem.name == it.item_name).first()
         if not item:
             item = StockItem(
@@ -377,39 +446,55 @@ def receive_purchase_order(po_id: int, user: User = Depends(get_current_user), d
                 name=it.item_name,
                 category=it.category,
                 unit=it.unit,
+                unit_price=unit_cost if update_price else Decimal(str(it.unit_cost)),
                 supplier_id=po.supplier_id,
             )
             db.add(item)
             db.flush()
-        batch = StockBatch(
-            lab_id=user.lab_id,
-            item_id=item.id,
-            location_id=po.location_id,
-            lot_no=it.lot_no or f"{po.po_number}-LOT",
-            entry_date=date.today(),
-            expiry_date=it.expiry_date or (date.today() + timedelta(days=365)),
-            qty_received=it.qty,
-            qty_available=it.qty,
-            unit_cost=it.unit_cost,
-        )
-        db.add(batch)
-        db.flush()
-        db.add(StockTransaction(
-            lab_id=user.lab_id,
-            batch_id=batch.id,
-            tx_type="in",
-            qty=it.qty,
-            to_location_id=po.location_id,
-            by_user=user.id,
-            reason=f"Received via {po.po_number}",
-        ))
+        elif update_price:
+            item.unit_price = unit_cost
+
+        if update_stock:
+            batch = StockBatch(
+                lab_id=user.lab_id,
+                item_id=item.id,
+                location_id=po.location_id,
+                lot_no=batch_no,
+                entry_date=date.today(),
+                expiry_date=exp_date,
+                qty_received=recv_qty,
+                qty_available=recv_qty,
+                unit_cost=unit_cost,
+            )
+            db.add(batch)
+            db.flush()
+            db.add(StockTransaction(
+                lab_id=user.lab_id,
+                batch_id=batch.id,
+                tx_type="in",
+                qty=recv_qty,
+                to_location_id=po.location_id,
+                by_user=user.id,
+                reason=f"Received via {po.po_number}" + (f" (Inv {payload.invoice_number})" if payload and payload.invoice_number else ""),
+            ))
+
+    ship_chg = Decimal(str(payload.shipment_charges if payload else 0.0))
+    other_chg = Decimal(str(payload.other_charges if payload else 0.0))
+    if payload and payload.invoice_number:
+        po.invoice_number = payload.invoice_number.strip()
+    po.shipment_charges = Decimal(str(getattr(po, "shipment_charges", 0) or 0)) + ship_chg
+    po.other_charges = Decimal(str(getattr(po, "other_charges", 0) or 0)) + other_chg
+    if update_price:
+        po.total_amount = sum(Decimal(str(it.qty)) * Decimal(str(it.unit_cost)) for it in po.items)
 
     if po.supplier:
-        po.supplier.balance = po.supplier.balance + po.total_amount
-    po.status = "Received"
-    write_audit(db, user, "RECEIVE_PO", "purchase_order", po.po_number, new_value="Stock received")
+        po.supplier.balance = po.supplier.balance + shipment_amt + ship_chg + other_chg
+
+    all_done = all(Decimal(str(getattr(it, "received_qty", 0) or 0)) >= Decimal(str(it.qty)) for it in po.items)
+    po.status = "Received" if all_done else "Partial"
+    write_audit(db, user, "RECEIVE_PO", "purchase_order", po.po_number, new_value=f"{po.status} ({action_mode})")
     db.commit()
-    return {"status": "Received", "po_number": po.po_number}
+    return {"status": po.status, "po_number": po.po_number, "total_amount": float(po.total_amount)}
 
 
 @router.post("/purchase-orders/{po_id}/cancel")

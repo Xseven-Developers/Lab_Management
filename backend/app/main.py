@@ -58,6 +58,11 @@ def on_startup():
             "ALTER TABLE panels ADD COLUMN discount_pct NUMERIC(5,2) DEFAULT 0",
             "ALTER TABLE rate_lists ADD COLUMN panel_id INTEGER",
             "ALTER TABLE rate_lists ADD COLUMN discount_pct NUMERIC(5,2) DEFAULT 0",
+            "ALTER TABLE purchase_orders ADD COLUMN invoice_number VARCHAR(60)",
+            "ALTER TABLE purchase_orders ADD COLUMN shipment_charges NUMERIC(12,2) DEFAULT 0",
+            "ALTER TABLE purchase_orders ADD COLUMN other_charges NUMERIC(12,2) DEFAULT 0",
+            "ALTER TABLE purchase_order_items ADD COLUMN received_qty NUMERIC(12,2) DEFAULT 0",
+            "ALTER TABLE stock_items ADD COLUMN unit_price NUMERIC(12,2) DEFAULT 0",
         ):
             try:
                 conn.execute(text(stmt))

@@ -932,19 +932,29 @@ def accounting_summary(
         rows = discount_rows
     elif report_key == "test_revenue":
         columns = ["Test Code", "Test Name", "Count", "Revenue (Rs)"]
-        rts = db.query(RegistrationTest).join(Registration).filter(Registration.lab_id == user.lab_id).all()
+        rt_q = db.query(RegistrationTest).join(Registration).filter(Registration.lab_id == user.lab_id)
+        if scope_loc:
+            rt_q = rt_q.filter(Registration.location_id == scope_loc)
+        if dt_from:
+            rt_q = rt_q.filter(Registration.registered_at >= dt_from)
+        if dt_to:
+            rt_q = rt_q.filter(Registration.registered_at < dt_to)
         by_t: dict = {}
-        for rt in rts:
+        for rt in rt_q.all():
+            if not rt.test:
+                continue
             k = rt.test.code
             by_t.setdefault(k, {"name": rt.test.name, "cnt": 0, "rev": 0.0})
             by_t[k]["cnt"] += 1
-            by_t[k]["rev"] += float(rt.rate or rt.test.base_rate)
+            by_t[k]["rev"] += float(getattr(rt, "applied_rate", None) or getattr(rt, "rate", None) or rt.test.base_rate)
         rows = [{"c1": k, "c2": v["name"], "c3": v["cnt"], "c4": v["rev"]} for k, v in by_t.items()]
     elif report_key == "location_collection":
         columns = ["Collection Center", "Payments", "Collected (Rs)", "Remaining Due (Rs)"]
-        locs = db.query(Location).filter(Location.lab_id == user.lab_id).all()
+        loc_q = db.query(Location).filter(Location.lab_id == user.lab_id)
+        if scope_loc:
+            loc_q = loc_q.filter(Location.id == scope_loc)
         rows = []
-        for l in locs:
+        for l in loc_q.all():
             lp = [p for p in payments if p.location_id == l.id]
             li = [i for i in invoices if i.location_id == l.id]
             rows.append({
@@ -955,9 +965,15 @@ def accounting_summary(
             })
     elif report_key == "collector_collection":
         columns = ["Collector", "Visits", "Amount Collected (Rs)"]
-        hcs = db.query(HomeCollection).filter(HomeCollection.lab_id == user.lab_id).all()
+        hc_q = db.query(HomeCollection).filter(HomeCollection.lab_id == user.lab_id)
+        if scope_loc and hasattr(HomeCollection, "location_id"):
+            hc_q = hc_q.filter(HomeCollection.location_id == scope_loc)
+        if dt_from:
+            hc_q = hc_q.filter(HomeCollection.slot_at >= dt_from)
+        if dt_to:
+            hc_q = hc_q.filter(HomeCollection.slot_at < dt_to)
         by_c: dict = {}
-        for h in hcs:
+        for h in hc_q.all():
             cn = h.collector_name or "Unassigned"
             by_c.setdefault(cn, {"cnt": 0, "amt": 0.0})
             by_c[cn]["cnt"] += 1
@@ -965,8 +981,12 @@ def accounting_summary(
         rows = [{"c1": k, "c2": v["cnt"], "c3": v["amt"]} for k, v in by_c.items()]
     elif report_key == "camp_collection":
         columns = ["Camp Name", "Date", "Venue", "Expenses (Rs)", "Status"]
-        camps = db.query(Camp).filter(Camp.lab_id == user.lab_id).all()
-        rows = [{"c1": c.name, "c2": c.camp_date.isoformat(), "c3": c.venue or "—", "c4": float(c.expenses), "c5": c.status} for c in camps]
+        camp_q = db.query(Camp).filter(Camp.lab_id == user.lab_id)
+        if dt_from:
+            camp_q = camp_q.filter(Camp.camp_date >= dt_from.date())
+        if dt_to:
+            camp_q = camp_q.filter(Camp.camp_date < dt_to.date())
+        rows = [{"c1": c.name, "c2": c.camp_date.isoformat(), "c3": c.venue or "—", "c4": float(c.expenses), "c5": c.status} for c in camp_q.all()]
     elif report_key == "doctor_profit":
         columns = ["Doctor", "Share %", "Total Profit", "Paid", "Pending"]
         docs = db.query(Doctor).filter(Doctor.lab_id == user.lab_id).all()

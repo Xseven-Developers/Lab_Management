@@ -659,6 +659,96 @@ def test_accounting_panel_discounts_cc_doctor_bills_and_direct_approve(client: T
                 assert ap.json()["status"] == "Approved"
 
 
+def test_po_partial_shipment_admin_test_settings_and_all_accounting_filters(client: TestClient):
+    import uuid
+    from datetime import date
+
+    super_token = _login(client, "admin", "admin123")
+    sh = {"Authorization": f"Bearer {super_token}"}
+    suffix = uuid.uuid4().hex[:5].upper()
+
+    # 1. Partial & Complete PO Shipment with invoice, batch, expiry, charges, and 3 action modes
+    sup = client.post("/api/v1/stock/suppliers", headers=sh, json={"name": f"ShipSup {suffix}"}).json()
+    po = client.post(
+        "/api/v1/stock/purchase-orders",
+        headers=sh,
+        json={
+            "supplier_id": sup["id"],
+            "items": [
+                {"item_name": f"Reagent {suffix}", "category": "Reagent", "unit": "kits", "qty": 10, "unit_cost": 500}
+            ],
+        },
+    ).json()
+    pos = client.get("/api/v1/stock/purchase-orders", headers=sh).json()
+    po_obj = next(x for x in pos if x["id"] == po["id"])
+    it_id = po_obj["items"][0]["id"]
+
+    # Partial shipment (4 of 10) + update price
+    r1 = client.post(
+        f"/api/v1/stock/purchase-orders/{po['id']}/receive",
+        headers=sh,
+        json={
+            "invoice_number": f"SINV-{suffix}",
+            "shipment_charges": 150,
+            "other_charges": 50,
+            "action_mode": "receive_stock_price",
+            "items": [{"item_id": it_id, "receive_qty": 4, "batch_no": f"B1-{suffix}", "expiry_date": "2027-12-31", "unit_cost": 550}],
+        },
+    )
+    assert r1.status_code == 200 and r1.json()["status"] == "Partial"
+
+    # Remaining shipment (6 of 10)
+    r2 = client.post(
+        f"/api/v1/stock/purchase-orders/{po['id']}/receive",
+        headers=sh,
+        json={
+            "invoice_number": f"SINV2-{suffix}",
+            "shipment_charges": 0,
+            "other_charges": 0,
+            "action_mode": "receive_stock_price",
+            "items": [{"item_id": it_id, "receive_qty": 6, "batch_no": f"B2-{suffix}", "expiry_date": "2028-01-31", "unit_cost": 550}],
+        },
+    )
+    assert r2.status_code == 200 and r2.json()["status"] == "Received"
+    st_items = client.get(f"/api/v1/stock/items?search=Reagent%20{suffix}", headers=sh).json()
+    assert len(st_items) >= 2 and st_items[0]["item_unit_price"] == 550.0
+
+    # 2. Admin Test Settings GET/PUT
+    ts_get = client.get("/api/v1/admin/test-settings", headers=sh)
+    assert ts_get.status_code == 200 and "prev_history_count" in ts_get.json()
+    ts_put = client.put("/api/v1/admin/test-settings", headers=sh, json={"prev_history_count": 2, "decimal_precision": 1})
+    assert ts_put.status_code == 200 and ts_put.json()["decimal_precision"] == 1
+
+    # 3. All Accounting Summary Reports & Filters (date_from, date_to, location_id, xlsx)
+    today_str = date.today().isoformat()
+    report_keys = [
+        "daily_collection",
+        "cash_book",
+        "payment_received",
+        "outstanding",
+        "discounts",
+        "test_revenue",
+        "location_collection",
+        "collector_collection",
+        "camp_collection",
+        "doctor_profit",
+        "corporate_ledger",
+        "expenses",
+        "profit_loss",
+    ]
+    for rk in report_keys:
+        res = client.get(
+            f"/api/v1/accounting/summary?report_key={rk}&date_from={today_str}&date_to={today_str}&location_id=1",
+            headers=sh,
+        )
+        assert res.status_code == 200, f"Failed report_key={rk}: {res.text}"
+        data = res.json()
+        assert "totals" in data and "columns" in data and "rows" in data
+    xl = client.get(f"/api/v1/accounting/summary?report_key=daily_collection&date_from={today_str}&date_to={today_str}&format=xlsx", headers=sh)
+    assert xl.status_code == 200 and len(xl.content) > 100
+
+
+
 
 
 

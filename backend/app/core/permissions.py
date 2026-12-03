@@ -107,6 +107,7 @@ MENU_CATALOG: List[Dict] = [
             {"key": "numbering", "label": "Numbering"},
             {"key": "print", "label": "Print Settings"},
             {"key": "reg-fields", "label": "Registration Fields"},
+            {"key": "test-settings", "label": "Test Settings"},
             {"key": "workspace", "label": "Workspace Settings"},
             {"key": "audit", "label": "Audit Log"},
             {"key": "tadmin", "label": "Technical Admin"},

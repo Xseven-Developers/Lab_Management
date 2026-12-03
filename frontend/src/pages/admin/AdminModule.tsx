@@ -12,6 +12,26 @@ export const AdminModule: React.FC = () => {
   const [rules, setRules] = useState<any[]>([]);
   const [numbering, setNumbering] = useState<any[]>([]);
   const [regFields, setRegFields] = useState<any[]>([]);
+  const [testSettings, setTestSettings] = useState<any>({
+    auto_calculate_formulas: true,
+    critical_alert_confirm: true,
+    auto_approve_normal: false,
+    allow_partial_approval: true,
+    decimal_precision: 2,
+    flag_high_label: 'H',
+    flag_low_label: 'L',
+    flag_critical_label: 'C',
+    prev_history_count: 2,
+    show_ranges: true,
+    show_method_units: true,
+    show_interpretations: true,
+    default_report_template: 'Standard laboratory A4',
+    default_body_style: 'Standard Table',
+    default_tat_hours: 6,
+    barcode_format: 'Code128',
+    auto_deduct_stock_on_approve: true,
+    warn_low_stock_reg: true,
+  });
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [labs, setLabs] = useState<any[]>([]);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
@@ -124,6 +144,9 @@ export const AdminModule: React.FC = () => {
     }
     if (activeSub === 'workspace') {
       apiFetch<any[]>('/admin/phc-compliance').then(setPhcItems).catch(() => {});
+    }
+    if (activeSub === 'test-settings') {
+      apiFetch<any>('/admin/test-settings').then(setTestSettings).catch(() => {});
     }
     if (activeSub === 'reg-fields') apiFetch<any[]>('/admin/registration-fields').then(setRegFields);
     if (activeSub === 'audit') {
@@ -2961,6 +2984,180 @@ export const AdminModule: React.FC = () => {
             >
               Save Printer Settings
             </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (activeSub === 'test-settings') {
+    const toggleBool = (k: string) =>
+      setTestSettings((prev: any) => ({ ...prev, [k]: !prev[k] }));
+    return (
+      <div>
+        <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h1 style={{ margin: 0 }}>Test Settings &amp; Lab Clinical Controls</h1>
+            <div className="sub" style={{ marginBottom: 0 }}>
+              Comprehensive, flexible configuration for result entry, flagging, history columns, reporting, TAT, and stock automation
+            </div>
+          </div>
+          <button
+            type="button"
+            className="primary"
+            onClick={async () => {
+              const saved = await apiFetch<any>('/admin/test-settings', {
+                method: 'PUT',
+                body: JSON.stringify(testSettings),
+              });
+              setTestSettings(saved);
+              showToast('Test Settings saved for your laboratory');
+            }}
+          >
+            Save All Test Settings
+          </button>
+        </div>
+
+        <div className="grid3" style={{ gap: 14, marginBottom: 14 }}>
+          <div className="panel" style={{ marginBottom: 0 }}>
+            <h3 style={{ marginTop: 0 }}>1. Result Entry &amp; Validation</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+              <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!testSettings.auto_calculate_formulas} onChange={() => toggleBool('auto_calculate_formulas')} />
+                Auto-calculate derived test formulas
+              </label>
+              <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!testSettings.critical_alert_confirm} onChange={() => toggleBool('critical_alert_confirm')} />
+                Require critical value acknowledgement
+              </label>
+              <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!testSettings.auto_approve_normal} onChange={() => toggleBool('auto_approve_normal')} />
+                Auto-approve normal-range results
+              </label>
+              <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!testSettings.allow_partial_approval} onChange={() => toggleBool('allow_partial_approval')} />
+                Allow partial test approval per registration
+              </label>
+              <label>
+                Numeric Decimal Precision
+                <select
+                  value={String(testSettings.decimal_precision ?? 2)}
+                  onChange={(e) => setTestSettings({ ...testSettings, decimal_precision: Number(e.target.value) })}
+                  style={{ width: '100%' }}
+                >
+                  <option value="0">0 decimals (e.g. 120)</option>
+                  <option value="1">1 decimal (e.g. 12.4)</option>
+                  <option value="2">2 decimals (e.g. 12.45)</option>
+                  <option value="3">3 decimals (e.g. 12.450)</option>
+                </select>
+              </label>
+              <div className="grid3" style={{ gap: 6 }}>
+                <label>High Flag<input value={testSettings.flag_high_label || 'H'} onChange={(e) => setTestSettings({ ...testSettings, flag_high_label: e.target.value })} style={{ width: '100%' }} /></label>
+                <label>Low Flag<input value={testSettings.flag_low_label || 'L'} onChange={(e) => setTestSettings({ ...testSettings, flag_low_label: e.target.value })} style={{ width: '100%' }} /></label>
+                <label>Critical<input value={testSettings.flag_critical_label || 'C'} onChange={(e) => setTestSettings({ ...testSettings, flag_critical_label: e.target.value })} style={{ width: '100%' }} /></label>
+              </div>
+            </div>
+          </div>
+
+          <div className="panel" style={{ marginBottom: 0 }}>
+            <h3 style={{ marginTop: 0 }}>2. Report Layout &amp; History</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+              <label>
+                Previous History Results Shown on Report
+                <select
+                  value={String(testSettings.prev_history_count ?? 2)}
+                  onChange={(e) => setTestSettings({ ...testSettings, prev_history_count: Number(e.target.value) })}
+                  style={{ width: '100%' }}
+                >
+                  <option value="0">None (Current only)</option>
+                  <option value="1">Up to 1 Previous Result</option>
+                  <option value="2">Up to 2 Previous Results (Recommended)</option>
+                </select>
+              </label>
+              <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!testSettings.show_ranges} onChange={() => toggleBool('show_ranges')} />
+                Show Reference Ranges on reports
+              </label>
+              <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!testSettings.show_method_units} onChange={() => toggleBool('show_method_units')} />
+                Show Test Method &amp; Units
+              </label>
+              <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!testSettings.show_interpretations} onChange={() => toggleBool('show_interpretations')} />
+                Show Clinical Interpretations &amp; Notes
+              </label>
+              <label>
+                Default Report Template
+                <select
+                  value={testSettings.default_report_template || 'Standard laboratory A4'}
+                  onChange={(e) => setTestSettings({ ...testSettings, default_report_template: e.target.value })}
+                  style={{ width: '100%' }}
+                >
+                  <option value="Standard laboratory A4">Standard laboratory A4</option>
+                  <option value="Classic Blue">Classic Blue</option>
+                  <option value="Modern Minimal">Modern Minimal</option>
+                </select>
+              </label>
+              <label>
+                Default Report Body Style
+                <select
+                  value={testSettings.default_body_style || 'Standard Table'}
+                  onChange={(e) => setTestSettings({ ...testSettings, default_body_style: e.target.value })}
+                  style={{ width: '100%' }}
+                >
+                  <option value="Standard Table">Standard Table</option>
+                  <option value="Range Bars">Range Bars (Graphical)</option>
+                  <option value="Trend Sparklines">Trend Sparklines (Graphical)</option>
+                  <option value="Summary Cards">Summary Cards</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className="panel" style={{ marginBottom: 0 }}>
+            <h3 style={{ marginTop: 0 }}>3. TAT, Barcodes &amp; Stock Links</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+              <label>
+                Default Test TAT (Hours)
+                <input
+                  type="number"
+                  min="1"
+                  max="720"
+                  value={testSettings.default_tat_hours ?? 6}
+                  onChange={(e) => setTestSettings({ ...testSettings, default_tat_hours: Number(e.target.value) })}
+                  style={{ width: '100%' }}
+                />
+              </label>
+              <label>
+                Sample Barcode Format
+                <select
+                  value={testSettings.barcode_format || 'Code128'}
+                  onChange={(e) => setTestSettings({ ...testSettings, barcode_format: e.target.value })}
+                  style={{ width: '100%' }}
+                >
+                  <option value="Code128">Code128 Linear</option>
+                  <option value="QR + Code128">QR + Code128 Combined</option>
+                </select>
+              </label>
+              <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!testSettings.auto_deduct_stock_on_approve} onChange={() => toggleBool('auto_deduct_stock_on_approve')} />
+                Auto-deduct linked reagent stock on Approve
+              </label>
+              <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!testSettings.warn_low_stock_reg} onChange={() => toggleBool('warn_low_stock_reg')} />
+                Warn if reagent stock is low at Registration
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div className="panel">
+          <h3 style={{ marginTop: 0 }}>4. Quick Access to Test Catalog, Parameters &amp; Stock Mapping</h3>
+          <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => navigate('msds', 'catalog')}>Manage Test Catalog</button>
+            <button type="button" onClick={() => navigate('msds', 'parameters')}>Parameters &amp; Age/Sex Ranges</button>
+            <button type="button" onClick={() => navigate('msds', 'interpretations')}>Clinical Interpretations</button>
+            <button type="button" onClick={() => navigate('stock', 'test-wise')}>Test-Wise Stock Consumption</button>
           </div>
         </div>
       </div>
