@@ -11,14 +11,14 @@ interface Props {
 }
 
 const MASTER_ADMIN_MENUS = [
-  { sub: 'master-overview', label: '1. Master Overview' },
-  { sub: 'master-labs', label: '2. Labs & Logins' },
-  { sub: 'master-modules', label: '3. Menu & Module Flags' },
-  { sub: 'master-overrides', label: '4. Lab Settings Override' },
-  { sub: 'master-msds', label: '5. Global Test Settings Master' },
-  { sub: 'master-quotas', label: '6. Billing & Quotas' },
-  { sub: 'master-agents', label: '7. Hardware & OS Agents' },
-  { sub: 'master-support', label: '8. Support & Audit' },
+  { sub: 'master-overview', label: 'Overview' },
+  { sub: 'master-labs', label: 'Labs & Logins' },
+  { sub: 'master-modules', label: 'Menu & Roles' },
+  { sub: 'master-overrides', label: 'Lab Overrides' },
+  { sub: 'master-msds', label: 'Test Master' },
+  { sub: 'master-quotas', label: 'Billing & Quotas' },
+  { sub: 'master-agents', label: 'OS Agents' },
+  { sub: 'master-support', label: 'Support & Audit' },
 ];
 
 export const AppShell: React.FC<Props> = ({ children }) => {
@@ -524,7 +524,20 @@ export const AppShell: React.FC<Props> = ({ children }) => {
                 </button>
               )}
               <span>
-                {activeMenuObj?.label} / <strong style={{ color: 'var(--text)' }}>{activeSubObj?.label}</strong>
+                {user.role_code === 'tadmin' && !previewRole ? (
+                  <>
+                    Administrator /{' '}
+                    <strong style={{ color: 'var(--text)' }}>
+                      {MASTER_ADMIN_MENUS.find(
+                        (m) => m.sub === activeSub || (m.sub === 'master-overview' && activeSub === 'tadmin'),
+                      )?.label || 'Overview'}
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    {activeMenuObj?.label} / <strong style={{ color: 'var(--text)' }}>{activeSubObj?.label}</strong>
+                  </>
+                )}
               </span>
             </div>
           </div>

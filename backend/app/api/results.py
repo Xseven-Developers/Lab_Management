@@ -19,7 +19,7 @@ import json
 from reportlab.lib import colors
 from app.core.security import get_current_user, resolve_location_scope
 from app.core.permissions import require_action
-from app.services.rules_engine import evaluate_flag
+from app.services.rules_engine import evaluate_flag, match_reference_range
 from app.services.audit import write_audit
 
 router = APIRouter(tags=["Test Results & Reports"])
@@ -161,10 +161,7 @@ def get_registration_results(
             _, _, _, norm_text = evaluate_flag(db, p, "", pat.gender, pat.age_years)
             from app.db.models import ReferenceRange
             all_rr = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).all()
-            age_v = pat.age_years if pat.age_years is not None else 30
-            rr = next((x for x in all_rr if x.sex.lower() == (pat.gender or "").lower() and x.age_from <= age_v <= x.age_to), None)
-            if not rr:
-                rr = next((x for x in all_rr if x.sex in ("All", "Any") and x.age_from <= age_v <= x.age_to), all_rr[0] if all_rr else None)
+            rr = match_reference_range(all_rr, pat.gender or "All", pat.age_years)
             params_out.append({
                 "parameter_id": p.id,
                 "code": p.code or f"P{tp.sort_order:02d}",
@@ -629,7 +626,11 @@ def _render_report_pdf_bytes(db: Session, rpt: Report, body_style: Optional[str]
     lab_sub = tpl_cfg.get("subtitle") or (f"{lab_obj.address or ''} · Tel: {lab_obj.phone or ''}".strip(" ·") if lab_obj else "")
     if phc_row and phc_row.setting_value:
         lab_sub = f"{lab_sub} · PHC Reg: {phc_row.setting_value}".strip(" ·")
-    footer_doctors = tpl_cfg.get("footer_doctors") or [{"name": tpl_cfg.get("pathologist") or "Dr. Sana Tariq", "designation": "Consultant Pathologist", "qualification": "MBBS, FCPS"}]
+    footer_doctors = (
+        tpl_cfg.get("footer_doctors")
+        or tpl_cfg.get("footerDoctors")
+        or [{"name": tpl_cfg.get("pathologist") or "Dr. Sana Tariq", "designation": "Consultant Pathologist", "qualification": "MBBS, FCPS"}]
+    )
 
     buf = BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
@@ -664,22 +665,36 @@ def _render_report_pdf_bytes(db: Session, rpt: Report, body_style: Optional[str]
         c.drawString(48, h - 78, f"Referring Doctor: {reg.doctor.name if reg.doctor else 'Walk-in'}     Priority: {reg.priority}")
         c.drawString(48, h - 92, f"Registered: {reg.registered_at.strftime('%d %b %Y %I:%M %p')}     Status: {rpt.status} (v{rpt.version_no})")
 
-        # Pinned Bottom Footer (Doctors + Complete Barcode + Verification at exact bottom of every page)
+        # Pinned Bottom Footer (up to 6 Doctors on 1 horizontal line + Complete Barcode)
         c.setStrokeColor(colors.HexColor("#CBD5E1"))
-        c.line(40, 118, w - 40, 118)
-        doc_cols = footer_doctors[:5]
+        c.line(40, 122, w - 40, 122)
+        doc_cols = footer_doctors[:6]
         if doc_cols:
-            col_w = (w - 80) / max(1, len(doc_cols))
+            col_count = max(1, len(doc_cols))
+            col_w = (w - 80) / col_count
+            compact = col_count >= 5
+            name_sz = 7.2 if compact else 8.2
+            sub_sz = 6.3 if compact else 7.2
+            max_chars = 18 if compact else 24
             for idx, doc in enumerate(doc_cols):
                 dx = 40 + idx * col_w
+                cx = dx + col_w / 2.0
+                # Slim horizontal signature separator per column + subtle vertical divider
+                c.setStrokeColor(colors.HexColor("#94A3B8"))
+                c.setLineWidth(0.6)
+                c.line(dx + 4, 114, dx + col_w - 4, 114)
+                if idx < col_count - 1:
+                    c.setStrokeColor(colors.HexColor("#E2E8F0"))
+                    c.line(dx + col_w, 82, dx + col_w, 114)
                 c.setFillColor(colors.HexColor("#0F172A"))
-                c.setFont("Helvetica-Bold", 8.5)
-                c.drawString(dx, 104, str(doc.get("name", ""))[:26])
-                c.setFont("Helvetica", 7.5)
+                c.setFont("Helvetica-Bold", name_sz)
+                c.drawCentredString(cx, 104, str(doc.get("name", ""))[:max_chars])
+                c.setFont("Helvetica", sub_sz)
                 c.setFillColor(colors.HexColor("#475569"))
-                c.drawString(dx, 94, str(doc.get("designation", ""))[:28])
+                c.drawCentredString(cx, 95, str(doc.get("designation", ""))[:max_chars + 4])
                 if doc.get("qualification"):
-                    c.drawString(dx, 85, str(doc.get("qualification", ""))[:28])
+                    c.drawCentredString(cx, 86, str(doc.get("qualification", ""))[:max_chars + 4])
+            c.setLineWidth(1.0)
 
         # Bottom Code-128 Barcode pinned at bottom-left + Verification/Entry info at bottom-right
         bc = code128.Code128(reg.lab_number, barHeight=22, barWidth=1.0)

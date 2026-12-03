@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Users, FilePlus, TestTube, ClipboardList, AlertTriangle,
-  Wallet, Clock, Package, Plus, Search, SlidersHorizontal,
+  Wallet, Clock, Package, Plus, SlidersHorizontal,
   TrendingUp, TrendingDown
 } from 'lucide-react';
 import { apiFetch } from '../../api/client';
@@ -33,9 +33,6 @@ export const DashboardPage: React.FC = () => {
   });
   const [dateTo, setDateTo] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [showNewReg, setShowNewReg] = useState(false);
-  const [showFindPat, setShowFindPat] = useState(false);
-  const [findQ, setFindQ] = useState('');
-  const [findRes, setFindRes] = useState<any[]>([]);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hoveredBar, setHoveredBar] = useState<number | null>(null);
 
@@ -71,16 +68,6 @@ export const DashboardPage: React.FC = () => {
   useEffect(() => {
     load(period, dateFrom, dateTo);
   }, [period]);
-
-  const searchPatients = async (q: string) => {
-    setFindQ(q);
-    if (q.trim().length < 2) {
-      setFindRes([]);
-      return;
-    }
-    const res = await apiFetch<any[]>(`/patients/find?q=${encodeURIComponent(q.trim())}`);
-    setFindRes(res);
-  };
 
   if (!data) return <div className="panel">Loading dashboard...</div>;
 
@@ -132,29 +119,29 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div>
-      {/* Welcome Greeting Strip + Today/Weekly/Monthly Filter + Actions */}
-      <div className="panel between" style={{ padding: '16px 20px', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 21, fontWeight: 700, letterSpacing: '-0.02em' }}>
+      {/* Welcome Greeting Strip + Today/Weekly/Monthly Filter + Actions (single row on desktop) */}
+      <div className="panel between" style={{ padding: '14px 18px', gap: 10, alignItems: 'center' }}>
+        <div style={{ minWidth: 0 }}>
+          <h1 style={{ margin: 0, fontSize: 19, fontWeight: 700, letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
             Welcome, {user?.full_name}
           </h1>
-          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 2 }}>
+          <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2, whiteSpace: 'nowrap' }}>
             {user?.role_name} · {user?.location_name} · {new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
           </div>
         </div>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <div className="seg" style={{ background: 'var(--bg)', borderRadius: 10, padding: 3, border: '1px solid var(--border)' }}>
+        <div className="row" style={{ gap: 6, flexWrap: 'nowrap', alignItems: 'center', overflowX: 'auto' }}>
+          <div className="seg" style={{ background: 'var(--bg)', borderRadius: 8, padding: 2, border: '1px solid var(--border)', flexShrink: 0 }}>
             {([
               { key: 'today', label: 'Today' },
               { key: 'week', label: 'Weekly' },
               { key: 'month', label: 'Monthly' },
-              { key: 'custom', label: 'Custom Range' },
+              { key: 'custom', label: 'Custom' },
             ] as const).map((p) => (
               <button
                 key={p.key}
                 type="button"
                 className={period === p.key ? 'active' : ''}
-                style={{ borderRadius: 8, minHeight: 30, fontSize: 12.5 }}
+                style={{ borderRadius: 6, minHeight: 28, padding: '0 9px', fontSize: 12, whiteSpace: 'nowrap' }}
                 onClick={() => setPeriod(p.key)}
               >
                 {p.label}
@@ -162,22 +149,44 @@ export const DashboardPage: React.FC = () => {
             ))}
           </div>
           {period === 'custom' && (
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} style={{ minHeight: 32, fontSize: 12 }} />
-              <span style={{ fontSize: 12, color: 'var(--muted)' }}>to</span>
-              <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} style={{ minHeight: 32, fontSize: 12 }} />
-              <button type="button" className="small primary" onClick={() => load('custom', dateFrom, dateTo)}>
+            <div className="row" style={{ gap: 4, flexWrap: 'nowrap', flexShrink: 0, alignItems: 'center' }}>
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                style={{ width: 116, minHeight: 30, fontSize: 11.5, padding: '2px 6px' }}
+              />
+              <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>–</span>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                style={{ width: 116, minHeight: 30, fontSize: 11.5, padding: '2px 6px' }}
+              />
+              <button
+                type="button"
+                className="small primary"
+                style={{ minHeight: 30, padding: '0 10px', whiteSpace: 'nowrap' }}
+                onClick={() => load('custom', dateFrom, dateTo)}
+              >
                 Apply
               </button>
             </div>
           )}
-          <button type="button" onClick={() => setShowCardSettings(true)} title="Customize visible KPI cards on Dashboard">
-            <SlidersHorizontal size={14} /> Card Settings
+          <button
+            type="button"
+            onClick={() => setShowCardSettings(true)}
+            title="Customize visible KPI cards on Dashboard"
+            style={{ minHeight: 32, padding: '0 10px', fontSize: 12, whiteSpace: 'nowrap', flexShrink: 0 }}
+          >
+            <SlidersHorizontal size={13} /> Card Settings
           </button>
-          <button type="button" onClick={() => setShowFindPat(true)}>
-            <Search size={14} /> Search Patient
-          </button>
-          <button type="button" className="primary" onClick={() => setShowNewReg(true)}>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => setShowNewReg(true)}
+            style={{ minHeight: 32, padding: '0 12px', fontSize: 12.5, whiteSpace: 'nowrap', flexShrink: 0 }}
+          >
             <Plus size={14} /> New Registration
           </button>
         </div>
@@ -598,51 +607,6 @@ export const DashboardPage: React.FC = () => {
               }}
               onCancel={() => setShowNewReg(false)}
             />
-          </div>
-        </div>
-      )}
-
-      {/* Search Patient Popup */}
-      {showFindPat && (
-        <div className="modal-backdrop" onClick={() => setShowFindPat(false)}>
-          <div className="modal-card" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
-            <div className="between" style={{ marginBottom: 12 }}>
-              <h2 style={{ margin: 0 }}>Find Patient</h2>
-              <button type="button" className="small" onClick={() => setShowFindPat(false)}>Close</button>
-            </div>
-            <input
-              type="text"
-              autoFocus
-              value={findQ}
-              onChange={(e) => searchPatients(e.target.value)}
-              placeholder="Search by MR No, Lab No, Name, CNIC, or Mobile..."
-              style={{ width: '100%', marginBottom: 12 }}
-            />
-            {findRes.map((p) => (
-              <div
-                key={p.id}
-                onClick={() => {
-                  setShowFindPat(false);
-                  setHighlightedPatientId(p.id);
-                  navigate('patient', 'list');
-                }}
-                style={{
-                  padding: '10px 12px',
-                  borderBottom: '1px solid var(--border)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <div>
-                  <strong>{p.name}</strong> ({p.age_years || '—'} / {p.gender})
-                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    {p.mr_number} · {p.mobile} · {p.cnic || 'No CNIC'}
-                  </div>
-                </div>
-                <span className="tag blue">Open</span>
-              </div>
-            ))}
           </div>
         </div>
       )}

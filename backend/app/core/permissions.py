@@ -101,8 +101,8 @@ MENU_CATALOG: List[Dict] = [
         "menu": "admin",
         "label": "Admin",
         "submenus": [
-            {"key": "centers", "label": "Collection Centers & Logins"},
-            {"key": "users", "label": "Users & Roles"},
+            {"key": "centers", "label": "Collection Centers"},
+            {"key": "users", "label": "Roles & Permissions"},
             {"key": "workflow", "label": "Workflow Rules"},
             {"key": "numbering", "label": "Numbering"},
             {"key": "print", "label": "Print Settings"},
@@ -110,7 +110,7 @@ MENU_CATALOG: List[Dict] = [
             {"key": "test-settings", "label": "Test Settings"},
             {"key": "workspace", "label": "Workspace Settings"},
             {"key": "audit", "label": "Audit Log"},
-            {"key": "tadmin", "label": "Technical Admin"},
+            {"key": "tadmin", "label": "Administrator"},
         ],
     },
 ]

@@ -882,6 +882,61 @@ def test_cc_roles_employee_cc_assignment_and_report_permissions(client: TestClie
     assert "analytics" in eme3["permissions"].get("reports", [])
 
 
+def test_master_catalog_ranges_administrator_label_and_six_doctor_pdf(client: TestClient):
+    # 1. Verify techadmin uses Administrator label (never "Technical Admin")
+    t_token = _login(client, "techadmin", "tech123")
+    th = {"Authorization": f"Bearer {t_token}"}
+    tme = client.get("/api/v1/auth/me", headers=th).json()
+    assert tme["role_name"] == "Administrator"
+    assert "technical" not in tme["full_name"].lower()
+    admin_menu = next(m for m in tme["menu_catalog"] if m["menu"] == "admin")
+    assert all("technical" not in s["label"].lower() for s in admin_menu["submenus"])
+
+    # 2. Verify Master Test Catalog (~633 imported tests + starter 8) & patient-type ranges
+    super_token = _login(client, "admin", "admin123")
+    sh = {"Authorization": f"Bearer {super_token}"}
+    tests = client.get("/api/v1/msds/tests", headers=sh).json()
+    assert len(tests) >= 630, f"Expected >=630 master tests, got {len(tests)}"
+    codes = {t["code"]: t for t in tests}
+    assert "5059" in codes and "3353" in codes and "58645623" in codes
+
+    det = client.get(f"/api/v1/msds/tests/{codes['3353']['id']}/detail", headers=sh).json()
+    sexes = {r["sex"] for p in det["parameters"] for r in p["ranges"]}
+    assert {"Male", "Female", "Child", "Infant"}.issubset(sexes)
+
+    interps = client.get("/api/v1/msds/interpretations", headers=sh).json()
+    assert len(interps) >= 250
+
+    # 3. Verify 6-doctor footer template PDF renders cleanly
+    tpl_res = client.post(
+        "/api/v1/admin/print-templates",
+        headers=sh,
+        json={
+            "name": "Six Doctors Test",
+            "format": "A4",
+            "header_layout": "50-50",
+            "is_default": False,
+            "config_json": (
+                '{"footerDoctors":['
+                '{"name":"Dr. A","designation":"Pathologist","qualification":"MBBS"},'
+                '{"name":"Dr. B","designation":"Hematologist","qualification":"FCPS"},'
+                '{"name":"Dr. C","designation":"Microbiologist","qualification":"MPhil"},'
+                '{"name":"Dr. D","designation":"Biochemist","qualification":"PhD"},'
+                '{"name":"Dr. E","designation":"Histopathologist","qualification":"FCPS"},'
+                '{"name":"Dr. F","designation":"Director Lab","qualification":"FRCP"}'
+                ']}'
+            ),
+        },
+    )
+    assert tpl_res.status_code == 200
+    tpl_id = tpl_res.json()["id"]
+    rpts = client.get("/api/v1/reports", headers=sh).json()
+    assert len(rpts) >= 1
+    pdf = client.get(f"/api/v1/reports/{rpts[0]['id']}/pdf?template_id={tpl_id}", headers=sh)
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
+
+
+
 
 
 

@@ -90,6 +90,7 @@ export const AdminModule: React.FC = () => {
   const [platformOverview, setPlatformOverview] = useState<any>(null);
   const [platformAgents, setPlatformAgents] = useState<any[]>([]);
   const [msdsMaster, setMsdsMaster] = useState<any[]>([]);
+  const [msdsSearch, setMsdsSearch] = useState('');
   const [moduleLabId, setModuleLabId] = useState<string>('');
   const [labModules, setLabModules] = useState<{ disabled_modules: string[]; modules: any[] }>({ disabled_modules: [], modules: [] });
   const [overrideLabId, setOverrideLabId] = useState<string>('');
@@ -613,7 +614,7 @@ export const AdminModule: React.FC = () => {
                     setRules(rules.map((x) => (x.id === r.id ? { ...x, enabled: e.target.checked } : x)));
                     showToast('Workflow rule updated');
                   } catch (err: any) {
-                    showToast(err.message || 'Locked by Master Administrator');
+                    showToast(err.message || 'Locked by Administrator');
                   }
                 }}
               />
@@ -1058,7 +1059,7 @@ export const AdminModule: React.FC = () => {
           <div>
             <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0 }}>1. Master Overview — Live Fleet Command Center</h1>
+                <h1 style={{ margin: 0 }}>Platform Overview — Live Fleet Command Center</h1>
                 <div className="sub" style={{ marginBottom: 0 }}>
                   Live fleet telemetry across all client laboratories, critical alerts, OS hardware agents &amp; expiring subscriptions
                 </div>
@@ -1150,7 +1151,7 @@ export const AdminModule: React.FC = () => {
         <div>
         <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <h1 style={{ margin: 0 }}>2. Labs &amp; Logins — Multi-Lab Directory</h1>
+            <h1 style={{ margin: 0 }}>Labs &amp; Logins — Multi-Lab Directory</h1>
             <div className="sub" style={{ marginBottom: 0 }}>
               Search by Lab Code, create client labs, activate/deactivate, and control Role → Employee → Settings
             </div>
@@ -1311,7 +1312,7 @@ export const AdminModule: React.FC = () => {
           const selUser = roleUsers.find((u) => String(u.id) === moduleUserId) || null;
           return (
           <div>
-            <h1>3. Menu Access &amp; Module Flags (Lab → Role → User)</h1>
+            <h1>Menu Access &amp; Roles (Lab → Role → User)</h1>
             <div className="sub">Select Lab, enable/disable modules, create or rename Roles, and grant/remove menus per Employee</div>
             <div className="panel" style={{ marginBottom: 14 }}>
               <div className="grid3" style={{ gap: 12, alignItems: 'flex-end' }}>
@@ -1526,8 +1527,8 @@ export const AdminModule: React.FC = () => {
 
         {activeSub === 'master-overrides' && (
           <div>
-            <h1>4. Lab Settings Override &amp; Lock Engine</h1>
-            <div className="sub">Edit any lab setting remotely and lock fields (is_locked_by_master) so Lab Admins cannot override them</div>
+            <h1>Lab Settings Override &amp; Lock Engine</h1>
+            <div className="sub">Edit any lab setting remotely and lock fields so Lab Admins cannot override them</div>
             <div className="panel" style={{ marginBottom: 14 }}>
               <label style={{ maxWidth: 360 }}>
                 Select Laboratory
@@ -1637,7 +1638,7 @@ export const AdminModule: React.FC = () => {
                       method: 'PUT',
                       body: JSON.stringify(overrideControls),
                     });
-                    showToast('Saved & enforced Master Admin overrides');
+                    showToast('Saved & enforced Administrator overrides');
                   }}
                 >
                   Save All Overrides &amp; Locks
@@ -1728,17 +1729,35 @@ export const AdminModule: React.FC = () => {
           <div>
             <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0 }}>5. Global Test Settings Master Catalog</h1>
+                <h1 style={{ margin: 0 }}>Global Test Settings Master Catalog</h1>
                 <div className="sub" style={{ marginBottom: 0 }}>
-                  Starter tests, parameters &amp; reference ranges — push into any new or existing lab in 1 click
+                  {msdsMaster.length} standardized tests, parameters &amp; reference ranges — sync or push into any lab in 1 click
                 </div>
               </div>
-              <div className="row" style={{ gap: 8 }}>
-                <select value={moduleLabId} onChange={(e) => setModuleLabId(e.target.value)} style={{ minWidth: 220 }}>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  value={msdsSearch}
+                  onChange={(e) => setMsdsSearch(e.target.value)}
+                  placeholder="Search test code, name, category..."
+                  style={{ minWidth: 210 }}
+                />
+                <select value={moduleLabId} onChange={(e) => setModuleLabId(e.target.value)} style={{ minWidth: 200 }}>
                   {labs.map((l) => (
                     <option key={l.id} value={String(l.id)}>{l.code} — {l.name}</option>
                   ))}
                 </select>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const stats = await apiFetch<any>(`/admin/platform/sync-master-catalog?lab_id=1`, { method: 'POST' });
+                    const updated = await apiFetch<any[]>('/admin/platform/msds-master');
+                    setMsdsMaster(updated);
+                    showToast(`Master synced: +${stats.tests_added} tests, +${stats.ranges_added} ranges`);
+                  }}
+                >
+                  Sync Master Dataset
+                </button>
                 <button
                   type="button"
                   className="primary"
@@ -1747,7 +1766,7 @@ export const AdminModule: React.FC = () => {
                     showToast(`Cloned ${res.cloned_tests} starter tests into lab`);
                   }}
                 >
-                  Clone Master to Selected Lab
+                  Clone Master to Lab
                 </button>
               </div>
             </div>
@@ -1755,16 +1774,27 @@ export const AdminModule: React.FC = () => {
               <table>
                 <thead><tr><th>Code</th><th>Test Name</th><th>Category</th><th className="num-col">Base Price</th><th className="num-col">TAT (hrs)</th><th>Status</th></tr></thead>
                 <tbody>
-                  {msdsMaster.map((t) => (
-                    <tr key={t.id}>
-                      <td><code>{t.code}</code></td>
-                      <td><strong>{t.name}</strong></td>
-                      <td>{t.category}</td>
-                      <td className="num-col">Rs {Number(t.price).toLocaleString()}</td>
-                      <td className="num-col">{t.tat_hours}h</td>
-                      <td><span className={`tag ${t.is_active ? 'green' : 'crit'}`}>{t.is_active ? 'Active' : 'Inactive'}</span></td>
-                    </tr>
-                  ))}
+                  {msdsMaster
+                    .filter((t) => {
+                      const q = msdsSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        (t.code || '').toLowerCase().includes(q) ||
+                        (t.name || '').toLowerCase().includes(q) ||
+                        (t.category || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .slice(0, 250)
+                    .map((t) => (
+                      <tr key={t.id}>
+                        <td><code>{t.code}</code></td>
+                        <td><strong>{t.name}</strong></td>
+                        <td>{t.category}</td>
+                        <td className="num-col">Rs {Number(t.price).toLocaleString()}</td>
+                        <td className="num-col">{t.tat_hours}h</td>
+                        <td><span className={`tag ${t.is_active ? 'green' : 'crit'}`}>{t.is_active ? 'Active' : 'Inactive'}</span></td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>
@@ -1775,7 +1805,7 @@ export const AdminModule: React.FC = () => {
           <div>
             <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0 }}>6. Billing, Client Payments &amp; Quotas</h1>
+                <h1 style={{ margin: 0 }}>Billing, Client Payments &amp; Quotas</h1>
                 <div className="sub" style={{ marginBottom: 0 }}>
                   Record client lab payments, extend subscriptions, and enforce Patient, Sample, CC &amp; Staff limits
                 </div>
@@ -1896,7 +1926,7 @@ export const AdminModule: React.FC = () => {
           <div>
             <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0 }}>7. Hardware &amp; OS Agents (Windows / macOS / Linux)</h1>
+                <h1 style={{ margin: 0 }}>Hardware &amp; OS Agents (Windows / macOS / Linux)</h1>
                 <div className="sub" style={{ marginBottom: 0 }}>
                   Monitor connected local print &amp; HL7/ASTM analyzer bridges across Windows (.exe), macOS (.dmg), and Linux (.AppImage)
                 </div>
@@ -1950,7 +1980,7 @@ export const AdminModule: React.FC = () => {
 
         {activeSub === 'master-support' && (
           <div>
-            <h1>8. Support, Impersonation &amp; Cross-Lab Audit</h1>
+            <h1>Support, Impersonation &amp; Cross-Lab Audit</h1>
             <div className="sub">Impersonate any lab UI live (audited), export lab snapshots, and review cross-lab audit events</div>
             <div className="panel" style={{ marginBottom: 14 }}>
               <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>

@@ -50,12 +50,15 @@ export const ReportRenderer: React.FC<Props> = ({ detail, printId = 'printable-r
   ]
     .filter(Boolean)
     .join(' · ');
-  const footerDoctors: any[] =
-    tplCfg.footer_doctors && Array.isArray(tplCfg.footer_doctors) && tplCfg.footer_doctors.length > 0
-      ? tplCfg.footer_doctors
-      : [{ name: tplCfg.pathologist || 'Dr. Sana Tariq', designation: 'Consultant Pathologist', qualification: 'MBBS, FCPS', color: '#0f172a' }];
-  const footerImageUrl = tplCfg.footer_image_url || '';
-  const footerNote = tplCfg.footer_note || 'Result values must be correlated with clinical history and findings.';
+  const rawFooterDocs =
+    (Array.isArray(tplCfg.footer_doctors) && tplCfg.footer_doctors.length > 0 && tplCfg.footer_doctors) ||
+    (Array.isArray(tplCfg.footerDoctors) && tplCfg.footerDoctors.length > 0 && tplCfg.footerDoctors) ||
+    null;
+  const footerDoctors: any[] = rawFooterDocs
+    ? rawFooterDocs
+    : [{ name: tplCfg.pathologist || 'Dr. Sana Tariq', designation: 'Consultant Pathologist', qualification: 'MBBS, FCPS', color: '#0f172a' }];
+  const footerImageUrl = tplCfg.footer_image_url || tplCfg.logos?.footer_banner || '';
+  const footerNote = tplCfg.footer_note || tplCfg.disclaimer || 'Result values must be correlated with clinical history and findings.';
 
   const entryTimes = (detail.tests || [])
     .filter((t: any) => t.entered_at)
@@ -414,17 +417,48 @@ export const ReportRenderer: React.FC<Props> = ({ detail, printId = 'printable-r
           </div>
 
           {/* PINNED BOTTOM FOOTER + COMPLETE BARCODE */}
-          <div style={{ marginTop: 24, paddingTop: 12, borderTop: '1.5px solid #cbd5e1' }}>
-            {/* Doctors Signatories Footer */}
-            <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(5, Math.max(1, footerDoctors.length))}, 1fr)`, gap: 10, marginBottom: 12 }}>
-              {footerDoctors.slice(0, 5).map((doc: any, i: number) => (
-                <div key={i} style={{ fontSize: 11, color: doc.color || '#0f172a' }}>
-                  <div style={{ fontWeight: 700 }}>{doc.name}</div>
-                  <div style={{ color: '#475569' }}>{doc.designation}</div>
-                  {doc.qualification && <div style={{ color: '#64748b', fontSize: 10 }}>{doc.qualification}</div>}
+          <div style={{ marginTop: 20, paddingTop: 10, borderTop: '1px solid #cbd5e1' }}>
+            {/* Doctors Signatories Footer — up to 6 on a single horizontal line */}
+            {(() => {
+              const visibleDocs = footerDoctors.slice(0, 6);
+              const compact = visibleDocs.length >= 5;
+              return (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: `repeat(${Math.max(1, visibleDocs.length)}, minmax(0, 1fr))`,
+                    gap: compact ? 6 : 10,
+                    marginBottom: 10,
+                    alignItems: 'start',
+                  }}
+                >
+                  {visibleDocs.map((doc: any, i: number) => (
+                    <div
+                      key={i}
+                      style={{
+                        fontSize: compact ? 9.5 : 10.5,
+                        lineHeight: 1.25,
+                        color: doc.color || '#0f172a',
+                        textAlign: visibleDocs.length >= 4 ? 'center' : 'left',
+                        borderTop: `1px solid ${doc.lineColor || '#94a3b8'}`,
+                        paddingTop: 4,
+                        paddingLeft: compact ? 3 : 4,
+                        paddingRight: compact ? 3 : 4,
+                        borderRight: i < visibleDocs.length - 1 ? '1px solid #e2e8f0' : 'none',
+                        minWidth: 0,
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      <div style={{ fontWeight: 700 }}>{doc.name}</div>
+                      <div style={{ color: '#475569', fontSize: compact ? 8.5 : 9.5 }}>{doc.designation}</div>
+                      {doc.qualification && (
+                        <div style={{ color: '#64748b', fontSize: compact ? 8 : 9 }}>{doc.qualification}</div>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              );
+            })()}
 
             {footerImageUrl && (
               <div style={{ marginBottom: 8, textAlign: 'center' }}>

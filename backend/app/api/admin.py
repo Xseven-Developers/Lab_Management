@@ -29,7 +29,7 @@ def require_admin(user: User = Depends(get_current_user)) -> User:
 
 def require_tadmin(user: User = Depends(get_current_user)) -> User:
     if not user.role or user.role.code != "tadmin":
-        raise HTTPException(status_code=403, detail="Technical Admin (Platform Owner) access only")
+        raise HTTPException(status_code=403, detail="Administrator (Platform Owner) access only")
     return user
 
 
@@ -1382,7 +1382,7 @@ def clone_msds_to_lab(lab_id: int, user: User = Depends(require_tadmin), db: Ses
     cat_map = {}
     for cid, sc in src_cats.items():
         if sc.name not in dst_cats:
-            nc = TestCategory(lab_id=lab_id, name=sc.name, sort_order=sc.sort_order)
+            nc = TestCategory(lab_id=lab_id, name=sc.name, department=sc.department or sc.name)
             db.add(nc)
             db.flush()
             dst_cats[sc.name] = nc
@@ -1400,8 +1400,9 @@ def clone_msds_to_lab(lab_id: int, user: User = Depends(require_tadmin), db: Ses
             code=st.code,
             name=st.name,
             base_rate=st.base_rate,
-            specimen_type=st.specimen_type,
+            sample_type=st.sample_type,
             container=st.container,
+            method=st.method,
             tat_hours=st.tat_hours,
             is_active=st.is_active,
         )
@@ -1428,19 +1429,30 @@ def clone_msds_to_lab(lab_id: int, user: User = Depends(require_tadmin), db: Ses
             db.add(TestParameter(test_id=nt.id, parameter_id=np.id, sort_order=tp.sort_order))
             for rr in db.query(ReferenceRange).filter(ReferenceRange.parameter_id == sp.id).all():
                 db.add(ReferenceRange(
+                    lab_id=lab_id,
                     parameter_id=np.id,
-                    gender=rr.gender,
-                    age_min_days=rr.age_min_days,
-                    age_max_days=rr.age_max_days,
+                    sex=rr.sex,
+                    age_from=rr.age_from,
+                    age_to=rr.age_to,
+                    pregnancy=rr.pregnancy,
                     normal_low=rr.normal_low,
                     normal_high=rr.normal_high,
                     critical_low=rr.critical_low,
                     critical_high=rr.critical_high,
-                    text_range=rr.text_range,
+                    range_text=rr.range_text,
                 ))
     write_audit(db, user, "CLONE_MSDS_MASTER", "laboratory", str(lab_id), new_value=f"cloned={cloned}")
     db.commit()
     return {"cloned_tests": cloned}
+
+
+@router.post("/platform/sync-master-catalog")
+def sync_master_catalog_endpoint(lab_id: int = Query(1), user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    from app.db.master_catalog import sync_master_test_ranges
+    stats = sync_master_test_ranges(db, lab_id)
+    write_audit(db, user, "SYNC_MASTER_TEST_CATALOG", "laboratory", str(lab_id), new_value=json.dumps(stats))
+    db.commit()
+    return stats
 
 
 @router.get("/platform/agents")
