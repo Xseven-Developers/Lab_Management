@@ -381,6 +381,7 @@ class RegistrationCreateRequest(BaseModel):
     priority: str = "Routine"
     collection_type: str = "In Lab"
     sample_collected_now: bool = False
+    collected_at: Optional[str] = None
     location_id: Optional[int] = None
     test_ids: List[int]
     discount_type: str = "percent"  # percent | amount
@@ -505,6 +506,12 @@ def create_registration(
         db.flush()
 
     lab_number = _next_number(db, user.lab_id, "LAB", loc_id)
+    reg_dt = datetime.utcnow()
+    if payload.collected_at:
+        try:
+            reg_dt = datetime.fromisoformat(payload.collected_at)
+        except Exception:
+            pass
     reg = Registration(
         lab_id=user.lab_id,
         location_id=loc_id,
@@ -517,6 +524,7 @@ def create_registration(
         collection_type=payload.collection_type,
         status="Confirmed",
         registered_by=user.id,
+        registered_at=reg_dt,
     )
     db.add(reg)
     db.flush()
@@ -558,7 +566,7 @@ def create_registration(
             container=t.container,
             status=smp_status,
             collected_by=user.id if payload.sample_collected_now else None,
-            collected_at=datetime.utcnow() if payload.sample_collected_now else None,
+            collected_at=reg_dt if payload.sample_collected_now else None,
         )
         db.add(smp)
         db.flush()

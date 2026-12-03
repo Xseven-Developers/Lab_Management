@@ -76,6 +76,15 @@ def list_payments(
     if scope_loc:
         q = q.filter(Payment.location_id == scope_loc)
     rows = q.order_by(Payment.id.desc()).limit(200).all()
+    pay_ids = [str(p.id) for p in rows]
+    edited_ids = set()
+    if pay_ids:
+        for al in db.query(AuditLog.entity_id).filter(
+            AuditLog.lab_id == user.lab_id,
+            AuditLog.action == "EDIT_PAYMENT",
+            AuditLog.entity_id.in_(pay_ids),
+        ).all():
+            edited_ids.add(str(al[0]))
     return [
         {
             "id": p.id,
@@ -85,6 +94,7 @@ def list_payments(
             "amount": float(p.amount),
             "method": p.method,
             "approval_status": p.approval_status,
+            "is_edited": str(p.id) in edited_ids,
             "location_name": p.location.name if p.location else "",
             "received_by": p.receiver.full_name if p.receiver else "System",
             "paid_at": p.paid_at.isoformat(),
@@ -1209,3 +1219,133 @@ def list_doctor_payments(user: User = Depends(get_current_user), db: Session = D
         {"id": r.id, "description": r.description, "amount": float(r.amount), "paid_at": r.expense_date.isoformat() if r.expense_date else ""}
         for r in rows
     ]
+
+
+@router.get("/doctor-profit/{doctor_id}/bill")
+def get_doctor_bill(
+    doctor_id: int,
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    location_id: Optional[int] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.db.models import Location, Laboratory
+    doc = db.query(Doctor).filter(Doctor.id == doctor_id, Doctor.lab_id == user.lab_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Doctor not found")
+    scope_loc = resolve_location_scope(user, location_id)
+    loc = db.query(Location).filter(Location.lab_id == user.lab_id, Location.id == scope_loc).first() if scope_loc else db.query(Location).filter(Location.lab_id == user.lab_id, Location.is_main == True).first()
+    lab = db.query(Laboratory).filter(Laboratory.id == user.lab_id).first()
+
+    q = db.query(Registration).filter(Registration.lab_id == user.lab_id, Registration.doctor_id == doctor_id)
+    if scope_loc:
+        q = q.filter(Registration.location_id == scope_loc)
+    if date_from:
+        q = q.filter(Registration.registered_at >= datetime.strptime(date_from, "%Y-%m-%d"))
+    if date_to:
+        q = q.filter(Registration.registered_at < datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1))
+
+    regs = q.order_by(Registration.registered_at.asc()).all()
+    share_pct = float(doc.share_pct or 0)
+    rows = []
+    tot_gross = 0.0
+    tot_disc = 0.0
+    tot_net = 0.0
+    tot_share = 0.0
+    for r in regs:
+        inv = db.query(Invoice).filter(Invoice.registration_id == r.id).first()
+        gross = float(inv.subtotal) if inv else sum(float(getattr(rt, "rate", None) or (rt.test.base_rate if rt.test else 0)) for rt in r.tests)
+        disc = float(inv.discount_amount) if inv else 0.0
+        net = max(0.0, gross - disc)
+        sh_amt = round(net * share_pct / 100.0, 2)
+        tot_gross += gross
+        tot_disc += disc
+        tot_net += net
+        tot_share += sh_amt
+        rows.append({
+            "lab_number": r.lab_number,
+            "mr_number": r.patient.mr_number if r.patient else "",
+            "patient_name": r.patient.name if r.patient else "",
+            "registered_at": r.registered_at.isoformat(),
+            "tests": ", ".join(rt.test.code for rt in r.tests if rt.test),
+            "gross": gross,
+            "discount": disc,
+            "net": net,
+            "doctor_share": sh_amt,
+        })
+    return {
+        "doctor": {"id": doc.id, "name": doc.name, "specialization": doc.specialization, "share_pct": share_pct},
+        "header": {
+            "lab_name": lab.name if lab else "Laboratory",
+            "cc_name": loc.name if loc else "Main Lab",
+            "cc_code": loc.code if loc else "",
+            "address": (loc.address if loc and loc.address else (lab.address if lab else "")),
+            "phone": (loc.phone if loc and loc.phone else (lab.phone if lab else "")),
+        },
+        "rows": rows,
+        "totals": {"gross": tot_gross, "discount": tot_disc, "net": tot_net, "doctor_share": tot_share},
+    }
+
+
+@router.get("/cc-bills/{location_id}/bill")
+def get_cc_bill_detail(
+    location_id: int,
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.db.models import Location, Laboratory
+    scope_loc = resolve_location_scope(user, location_id)
+    target_loc_id = scope_loc or location_id
+    loc = db.query(Location).filter(Location.id == target_loc_id, Location.lab_id == user.lab_id).first()
+    if not loc:
+        raise HTTPException(status_code=404, detail="Collection center not found")
+    lab = db.query(Laboratory).filter(Laboratory.id == user.lab_id).first()
+
+    q = db.query(Registration).filter(Registration.lab_id == user.lab_id, Registration.location_id == loc.id)
+    if date_from:
+        q = q.filter(Registration.registered_at >= datetime.strptime(date_from, "%Y-%m-%d"))
+    if date_to:
+        q = q.filter(Registration.registered_at < datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1))
+    regs = q.order_by(Registration.registered_at.asc()).all()
+
+    rows = []
+    tot_gross = 0.0
+    tot_disc = 0.0
+    tot_net = 0.0
+    tot_paid = 0.0
+    for r in regs:
+        inv = db.query(Invoice).filter(Invoice.registration_id == r.id).first()
+        gross = float(inv.subtotal) if inv else 0.0
+        disc = float(inv.discount_amount) if inv else 0.0
+        net = float(inv.total) if inv else 0.0
+        paid = float(inv.paid) if inv else 0.0
+        tot_gross += gross
+        tot_disc += disc
+        tot_net += net
+        tot_paid += paid
+        rows.append({
+            "lab_number": r.lab_number,
+            "mr_number": r.patient.mr_number if r.patient else "",
+            "patient_name": r.patient.name if r.patient else "",
+            "registered_at": r.registered_at.isoformat(),
+            "tests": ", ".join(rt.test.code for rt in r.tests if rt.test),
+            "gross": gross,
+            "discount": disc,
+            "net": net,
+            "paid": paid,
+            "balance": max(0.0, net - paid),
+        })
+    return {
+        "header": {
+            "lab_name": lab.name if lab else "Laboratory",
+            "cc_name": loc.name,
+            "cc_code": loc.code,
+            "address": loc.address or (lab.address if lab else ""),
+            "phone": loc.phone or (lab.phone if lab else ""),
+        },
+        "rows": rows,
+        "totals": {"gross": tot_gross, "discount": tot_disc, "net": tot_net, "paid": tot_paid, "balance": max(0.0, tot_net - tot_paid)},
+    }

@@ -748,6 +748,81 @@ def test_po_partial_shipment_admin_test_settings_and_all_accounting_filters(clie
     assert xl.status_code == 200 and len(xl.content) > 100
 
 
+def test_collection_time_sample_lock_edited_payment_bills_and_dashboard_custom(client: TestClient):
+    import uuid
+    from datetime import date
+
+    super_token = _login(client, "admin", "admin123")
+    sh = {"Authorization": f"Bearer {super_token}"}
+    suffix = uuid.uuid4().hex[:5].upper()
+    today_str = date.today().isoformat()
+
+    # 1. Dashboard custom range filter
+    dash = client.get(f"/api/v1/dashboard/overview?period=custom&date_from={today_str}&date_to={today_str}", headers=sh)
+    assert dash.status_code == 200 and "kpis" in dash.json() and "trend" in dash.json()
+
+    # 2. Registration with collected_at & location_id + Sample Processing -> Completed lock
+    tests = client.get("/api/v1/msds/tests", headers=sh).json()
+    tid = tests[0]["id"]
+    reg = client.post(
+        "/api/v1/registrations",
+        headers=sh,
+        json={
+            "name": f"ColTime {suffix}",
+            "age_years": 28,
+            "gender": "Female",
+            "mobile": "03005556677",
+            "location_id": 1,
+            "collected_at": f"{today_str}T10:30:00",
+            "test_ids": [tid],
+            "paid_amount": 100,
+            "payment_method": "Cash",
+        },
+    )
+    assert reg.status_code == 200, reg.text
+    reg_id = reg.json()["registration_id"]
+    lab_no = reg.json()["lab_number"]
+
+    smps = client.get(f"/api/v1/samples?status=All&search={lab_no}", headers=sh).json()
+    assert len(smps) >= 1
+    sid = smps[0]["id"]
+    client.patch(f"/api/v1/samples/{sid}/status", headers=sh, json={"status": "Collected"})
+    client.patch(f"/api/v1/samples/{sid}/status", headers=sh, json={"status": "Received"})
+    client.patch(f"/api/v1/samples/{sid}/status", headers=sh, json={"status": "Processing"})
+    bad_comp = client.patch(f"/api/v1/samples/{sid}/status", headers=sh, json={"status": "Completed"})
+    assert bad_comp.status_code == 400
+
+    # Entering result moves sample to Completed automatically
+    res_det = client.get(f"/api/v1/results/{reg_id}", headers=sh).json()
+    rt = res_det["tests"][0]
+    if rt.get("parameters"):
+        client.put(
+            f"/api/v1/results/{rt['registration_test_id']}",
+            headers=sh,
+            json={"parameters": [{"parameter_id": rt["parameters"][0]["parameter_id"], "value_text": "11"}]},
+        )
+        smps_after = client.get(f"/api/v1/samples?status=Completed&search={lab_no}", headers=sh).json()
+        assert any(x["id"] == sid and x["status"] == "Completed" for x in smps_after)
+
+    # 3. Payment edit marks is_edited=True
+    pays = client.get("/api/v1/payments", headers=sh).json()
+    if pays:
+        pid = pays[0]["id"]
+        ed = client.patch(f"/api/v1/payments/{pid}", headers=sh, json={"amount": pays[0]["amount"], "method": "Cash"})
+        assert ed.status_code == 200
+        pays2 = client.get("/api/v1/payments", headers=sh).json()
+        assert any(x["id"] == pid and x["is_edited"] is True for x in pays2)
+
+    # 4. Doctor Bill & CC Bill endpoints
+    docs = client.get("/api/v1/doctor-profit", headers=sh).json()
+    if docs:
+        dbill = client.get(f"/api/v1/doctor-profit/{docs[0]['doctor_id']}/bill?date_from={today_str}&date_to={today_str}&location_id=1", headers=sh)
+        assert dbill.status_code == 200 and "header" in dbill.json() and "rows" in dbill.json()
+    ccbill = client.get(f"/api/v1/cc-bills/1/bill?date_from={today_str}&date_to={today_str}", headers=sh)
+    assert ccbill.status_code == 200 and "header" in ccbill.json() and "rows" in ccbill.json()
+
+
+
 
 
 

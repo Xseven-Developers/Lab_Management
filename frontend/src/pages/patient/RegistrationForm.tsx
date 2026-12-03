@@ -46,6 +46,11 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
   const [priority, setPriority] = useState<'Routine' | 'Urgent'>('Routine');
   const [collectionType, setCollectionType] = useState<'In Lab' | 'Home Collection'>('In Lab');
   const [sampleCollectedNow, setSampleCollectedNow] = useState<boolean>(false);
+  const [collectionTime, setCollectionTime] = useState<string>(() => {
+    const d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  });
 
   // Tests & Payment
   const [selectedTests, setSelectedTests] = useState<TestOption[]>([]);
@@ -242,6 +247,7 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
       priority,
       collection_type: collectionType,
       sample_collected_now: sampleCollectedNow,
+      collected_at: collectionTime || null,
       location_id: regLocationId ? Number(regLocationId) : null,
       test_ids: selectedTests.map((t) => t.id),
       discount_type: 'amount',
@@ -302,8 +308,8 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
         <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <strong>{name || 'New Patient'}</strong> · {selectedTests.length} test(s) ·{' '}
           <span className={`tag ${priority === 'Urgent' ? 'red' : 'blue'}`}>{priority}</span>
-          <span className="tag" style={{ background: '#fff', border: '1px solid var(--border)' }}>MR #: <strong>{nextMR}</strong></span>
-          <span className="tag" style={{ background: '#fff', border: '1px solid var(--border)' }}>Lab #: <strong>{nextLab}</strong></span>
+          <span className="tag" style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border2)' }}>MR #: <strong>{nextMR}</strong></span>
+          <span className="tag" style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border2)' }}>Lab #: <strong>{nextLab}</strong></span>
           {user?.role_code === 'super' && locations.length > 0 ? (
             <div style={{ minWidth: 210 }}>
               <SearchSelect
@@ -596,6 +602,15 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
                 </button>
               ))}
             </div>
+          </div>
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Collection Date &amp; Time</label>
+            <input
+              type="datetime-local"
+              value={collectionTime}
+              onChange={(e) => setCollectionTime(e.target.value)}
+              style={{ width: '100%' }}
+            />
           </div>
           <div>
             <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>Sample Collection</label>

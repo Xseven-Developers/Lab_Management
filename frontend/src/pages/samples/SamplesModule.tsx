@@ -47,9 +47,10 @@ export const SamplesModule: React.FC = () => {
   const [campTests, setCampTests] = useState<{ test_id: number; code: string; name: string; base_rate: number; rate: number }[]>([]);
   const [campDiscPct, setCampDiscPct] = useState('20');
 
-  const loadSamples = async () => {
+  const loadSamples = async (overrideStatus?: string) => {
+    const st = overrideStatus ?? statusFilter;
     const res = await apiFetch<any[]>(
-      `/samples?status=${encodeURIComponent(statusFilter)}${search ? `&search=${encodeURIComponent(search)}` : ''}`
+      `/samples?status=${encodeURIComponent(st)}${search ? `&search=${encodeURIComponent(search)}` : ''}`
     );
     setSamples(res);
   };
@@ -755,7 +756,15 @@ export const SamplesModule: React.FC = () => {
           </div>
           <div className="seg">
             {['All', 'Pending', 'Collected', 'Received', 'Processing', 'Completed', 'Rejected'].map((st) => (
-              <button key={st} type="button" className={statusFilter === st ? 'active' : ''} onClick={() => setStatusFilter(st)}>
+              <button
+                key={st}
+                type="button"
+                className={statusFilter === st ? 'active' : ''}
+                onClick={() => {
+                  setStatusFilter(st);
+                  loadSamples(st);
+                }}
+              >
                 {st}
               </button>
             ))}
@@ -780,7 +789,7 @@ export const SamplesModule: React.FC = () => {
             : ([statusFilter] as const)
           ).map((col) => {
             const colItems = samples.filter((s) => s.status === col);
-            const nextStatus = col === 'Pending' ? 'Collected' : col === 'Collected' ? 'Received' : col === 'Received' ? 'Processing' : 'Completed';
+            const nextStatus = col === 'Pending' ? 'Collected' : col === 'Collected' ? 'Received' : col === 'Received' ? 'Processing' : null;
             return (
               <div key={col} className="panel" style={{ padding: 12 }}>
                 <div className="between" style={{ marginBottom: 10 }}>
@@ -800,11 +809,13 @@ export const SamplesModule: React.FC = () => {
                         <div style={{ fontSize: 11.5, color: 'var(--muted)', margin: '2px 0 6px' }}>
                           <code>{s.barcode}</code> · {s.sample_type}
                         </div>
-                        {col !== 'Completed' && col !== 'Rejected' && (
+                        {nextStatus && col !== 'Completed' && col !== 'Rejected' ? (
                           <button type="button" className="small primary" style={{ width: '100%', justifyContent: 'center' }} onClick={() => updateStatus(s.id, nextStatus)}>
                             Move → {nextStatus}
                           </button>
-                        )}
+                        ) : col === 'Processing' ? (
+                          <div style={{ fontSize: 11, color: 'var(--muted)', textAlign: 'center' }}>Completes automatically on Result Entry</div>
+                        ) : null}
                       </div>
                     ))
                   )}
@@ -824,7 +835,7 @@ export const SamplesModule: React.FC = () => {
             placeholder="Scan barcode or search Lab No / Patient..."
             style={{ flex: 1 }}
           />
-          <button type="button" className="primary" onClick={loadSamples}>Search</button>
+          <button type="button" className="primary" onClick={() => loadSamples()}>Search</button>
         </div>
         <table>
           <thead>
@@ -863,7 +874,7 @@ export const SamplesModule: React.FC = () => {
                       <button type="button" className="small primary" onClick={() => updateStatus(s.id, 'Processing')}>Process</button>
                     )}
                     {s.status === 'Processing' && (
-                      <button type="button" className="small primary" onClick={() => updateStatus(s.id, 'Completed')}>Complete</button>
+                      <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>Completes on Result Entry</span>
                     )}
                     {s.status !== 'Rejected' && s.status !== 'Completed' && (
                       <button type="button" className="small danger" onClick={() => rejectSample(s.id)}>Reject</button>

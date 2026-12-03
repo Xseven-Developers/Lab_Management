@@ -76,6 +76,8 @@ def update_sample_status(
     if not s or (scope_loc and s.location_id != scope_loc):
         raise HTTPException(status_code=404, detail="Sample not found")
     old_status = s.status
+    if old_status == "Processing" and payload.status == "Completed":
+        raise HTTPException(status_code=400, detail="Samples in Processing move to Completed automatically when results are entered")
     s.status = payload.status
     if payload.status == "Collected" and not s.collected_at:
         s.collected_at = datetime.utcnow()
