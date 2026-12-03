@@ -935,6 +935,31 @@ def test_master_catalog_ranges_administrator_label_and_six_doctor_pdf(client: Te
     pdf = client.get(f"/api/v1/reports/{rpts[0]['id']}/pdf?template_id={tpl_id}", headers=sh)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
 
+    # 4. Non-registration role lacks patient.new permission & non-super cannot change CC on registration
+    cashier_tok = _login(client, "cashier", "cashier123")
+    cme = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {cashier_tok}"}).json()
+    assert "new" not in cme["permissions"].get("patient", [])
+
+    gulberg_tok = _login(client, "gulberg", "gulberg123")
+    gh = {"Authorization": f"Bearer {gulberg_tok}"}
+    g_reg = client.post(
+        "/api/v1/registrations",
+        headers=gh,
+        json={
+            "name": "Locked CC Check",
+            "age_years": 26,
+            "gender": "Male",
+            "mobile": "03007778899",
+            "location_id": 1,  # Attempting to forge Main Lab CC must be ignored
+            "test_ids": [tests[0]["id"]],
+            "paid_amount": 0,
+            "payment_method": "Cash",
+        },
+    )
+    assert g_reg.status_code == 200, g_reg.text
+    gulberg_patients = client.get("/api/v1/patients?search=Locked CC Check", headers=gh).json()
+    assert len(gulberg_patients) >= 1 and "Gulberg" in gulberg_patients[0]["location_name"]
+
 
 
 

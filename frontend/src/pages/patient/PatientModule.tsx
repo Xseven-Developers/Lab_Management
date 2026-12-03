@@ -838,6 +838,7 @@ export const PatientModule: React.FC = () => {
               <button type="button" className="small" onClick={() => { setShowPopup(false); setEditRegData(null); }}>Close</button>
             </div>
             <RegistrationForm
+              inModal
               initialEditData={editRegData}
               onSuccess={(res) => {
                 setShowPopup(false);

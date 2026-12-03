@@ -432,7 +432,11 @@ def create_registration(
         if cur_smps >= int(max_smp_row.setting_value):
             raise HTTPException(status_code=403, detail=f"Monthly sample quota reached ({max_smp_row.setting_value}). Contact Platform Owner.")
 
-    loc_id = resolve_location_scope(user, payload.location_id)
+    is_unrestricted_super = bool(user.role and user.role.code == "super" and user.location_id is None)
+    if is_unrestricted_super and payload.location_id:
+        loc_id = payload.location_id
+    else:
+        loc_id = resolve_location_scope(user, None)
     if not loc_id:
         # Default to user's lab main location
         from app.db.models import Location

@@ -4,7 +4,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { formatDateTime, formatMoney } from '../../utils/lab';
 
 export const AdminModule: React.FC = () => {
-  const { activeSub, showToast, startImpersonation, navigate } = useAppStore();
+  const { user, activeSub, showToast, startImpersonation, navigate } = useAppStore();
   const [locations, setLocations] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [rolesData, setRolesData] = useState<any>({ roles: [], catalog: [] });
@@ -59,6 +59,7 @@ export const AdminModule: React.FC = () => {
   const [uPass, setUPass] = useState('');
   const [uRoleId, setURoleId] = useState('');
   const [uLocId, setULocId] = useState('');
+  const [lockedUserCC, setLockedUserCC] = useState<{ id: number; name: string } | null>(null);
   const [newRuleModal, setNewRuleModal] = useState<{ label: string } | null>(null);
   const [securityModal, setSecurityModal] = useState<{ id: number; name: string; amount: string } | null>(null);
   const [resetPassModal, setResetPassModal] = useState<{ id: number; username: string; password: string } | null>(null);
@@ -3460,6 +3461,7 @@ export const AdminModule: React.FC = () => {
             onClick={() => {
               const ccRole = rolesData.roles.find((r: any) => r.code === 'cc_admin') || rolesData.roles.find((r: any) => r.code === 'cc_reception') || rolesData.roles[0];
               if (ccRole) setURoleId(String(ccRole.id));
+              setLockedUserCC(null);
               setULocId(locations[0]?.id ? String(locations[0].id) : '');
               setShowNewUser(true);
             }}
@@ -3535,6 +3537,7 @@ export const AdminModule: React.FC = () => {
                     onClick={() => {
                       const ccRole = rolesData.roles.find((r: any) => r.code === 'cc_admin') || rolesData.roles.find((r: any) => r.code === 'cc_reception') || rolesData.roles[0];
                       if (ccRole) setURoleId(String(ccRole.id));
+                      setLockedUserCC({ id: l.id, name: l.name });
                       setULocId(String(l.id));
                       setShowNewUser(true);
                     }}
@@ -3586,7 +3589,17 @@ export const AdminModule: React.FC = () => {
             <h2 style={{ margin: 0 }}>Employees, Work CC Assignment &amp; Access ({users.length})</h2>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>Assign each employee to a Collection Center and control their Role or custom menu access</div>
           </div>
-          <button type="button" className="small primary" onClick={() => setShowNewUser(true)}>
+          <button
+            type="button"
+            className="small primary"
+            onClick={() => {
+              const ccRole = rolesData.roles.find((r: any) => r.code === 'cc_reception') || rolesData.roles.find((r: any) => r.code === 'cc_admin') || rolesData.roles[0];
+              if (ccRole) setURoleId(String(ccRole.id));
+              setLockedUserCC(null);
+              setULocId(locations[0]?.id ? String(locations[0].id) : '');
+              setShowNewUser(true);
+            }}
+          >
             + Add Employee &amp; Assign CC
           </button>
         </div>
@@ -3653,6 +3666,7 @@ export const AdminModule: React.FC = () => {
                 <div>
                   <label style={{ fontSize: 11, color: 'var(--muted)' }}>Assigned Work CC</label>
                   <select
+                    disabled={user?.role_code !== 'super' || Boolean(user?.location_id)}
                     value={u.location_id ? String(u.location_id) : '0'}
                     onChange={async (e) => {
                       await apiFetch(`/admin/users/${u.id}`, {
@@ -3713,27 +3727,48 @@ export const AdminModule: React.FC = () => {
         </div>
       </div>
 
-      {showNewUser && (
+      {showNewUser && (() => {
+        const effectiveLockedCC = lockedUserCC || (user?.location_id ? { id: user.location_id, name: user.location_name || 'Assigned CC' } : null);
+        const assignableRoles = effectiveLockedCC
+          ? rolesData.roles.filter((r: any) => r.code !== 'super' && r.code !== 'tadmin')
+          : rolesData.roles;
+        const resolvedLocId = effectiveLockedCC ? String(effectiveLockedCC.id) : uLocId;
+        return (
         <div className="modal-backdrop">
           <div className="modal-card" style={{ maxWidth: 480 }}>
-            <h2>Create User / Collection Center Login</h2>
+            <h2 style={{ marginTop: 0 }}>
+              {effectiveLockedCC ? `Create Login — ${effectiveLockedCC.name}` : 'Create User / Collection Center Login'}
+            </h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input placeholder="Username (e.g. modeltown)" value={uName} onChange={(e) => setUName(e.target.value)} />
               <input placeholder="Full Name (e.g. Model Town Desk)" value={uFull} onChange={(e) => setUFull(e.target.value)} />
               <input type="password" placeholder="Password" value={uPass} onChange={(e) => setUPass(e.target.value)} />
-              <select value={uRoleId} onChange={(e) => setURoleId(e.target.value)}>
-                {rolesData.roles.map((r: any) => (
-                  <option key={r.id} value={r.id}>{r.name}</option>
-                ))}
-              </select>
-              <select value={uLocId} onChange={(e) => setULocId(e.target.value)}>
-                <option value="">All Collection Centers (Super Admin only)</option>
-                {locations.map((l) => (
-                  <option key={l.id} value={l.id}>{l.name}</option>
-                ))}
-              </select>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>
+                Role
+                <select value={uRoleId} onChange={(e) => setURoleId(e.target.value)} style={{ width: '100%', marginTop: 4 }}>
+                  {assignableRoles.map((r: any) => (
+                    <option key={r.id} value={r.id}>{r.name}</option>
+                  ))}
+                </select>
+              </label>
+              {effectiveLockedCC ? (
+                <div style={{ padding: '8px 12px', borderRadius: 6, background: 'var(--accent-bg)', border: '1px solid var(--border2)', fontSize: 13 }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 2 }}>Collection Center (Fixed)</div>
+                  <strong style={{ color: 'var(--accent)' }}>{effectiveLockedCC.name}</strong>
+                </div>
+              ) : (
+                <label style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  Collection Center
+                  <select value={uLocId} onChange={(e) => setULocId(e.target.value)} style={{ width: '100%', marginTop: 4 }}>
+                    <option value="">All Collection Centers (Super Admin only)</option>
+                    {locations.map((l) => (
+                      <option key={l.id} value={l.id}>{l.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <div className="row" style={{ justifyContent: 'flex-end' }}>
-                <button type="button" onClick={() => setShowNewUser(false)}>Cancel</button>
+                <button type="button" onClick={() => { setShowNewUser(false); setLockedUserCC(null); }}>Cancel</button>
                 <button
                   type="button"
                   className="primary"
@@ -3749,11 +3784,12 @@ export const AdminModule: React.FC = () => {
                           username: uName,
                           password: uPass,
                           full_name: uFull,
-                          role_id: Number(uRoleId),
-                          location_id: uLocId ? Number(uLocId) : null,
+                          role_id: Number(uRoleId || assignableRoles[0]?.id),
+                          location_id: resolvedLocId ? Number(resolvedLocId) : null,
                         }),
                       });
                       setShowNewUser(false);
+                      setLockedUserCC(null);
                       setUName('');
                       setUFull('');
                       setUPass('');
@@ -3770,7 +3806,8 @@ export const AdminModule: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {securityModal && (
         <div className="modal-backdrop">

@@ -5,7 +5,7 @@ import {
   TrendingUp, TrendingDown
 } from 'lucide-react';
 import { apiFetch } from '../../api/client';
-import { useAppStore } from '../../store/useAppStore';
+import { getEffectivePermissions, useAppStore } from '../../store/useAppStore';
 import { formatMoney } from '../../utils/lab';
 import { RegistrationForm } from '../patient/RegistrationForm';
 
@@ -23,7 +23,8 @@ const ALL_CARD_KEYS = [
 ] as const;
 
 export const DashboardPage: React.FC = () => {
-  const { user, navigate, setSelectedRegistrationId, setHighlightedPatientId, showToast } = useAppStore();
+  const { user, previewRole, navigate, setSelectedRegistrationId, setHighlightedPatientId, showToast } = useAppStore();
+  const canRegister = (getEffectivePermissions(user, previewRole).patient || []).includes('new');
   const [data, setData] = useState<any>(null);
   const [period, setPeriod] = useState<Period>('week');
   const [dateFrom, setDateFrom] = useState<string>(() => {
@@ -181,14 +182,16 @@ export const DashboardPage: React.FC = () => {
           >
             <SlidersHorizontal size={13} /> Card Settings
           </button>
-          <button
-            type="button"
-            className="primary"
-            onClick={() => setShowNewReg(true)}
-            style={{ minHeight: 32, padding: '0 12px', fontSize: 12.5, whiteSpace: 'nowrap', flexShrink: 0 }}
-          >
-            <Plus size={14} /> New Registration
-          </button>
+          {canRegister && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => setShowNewReg(true)}
+              style={{ minHeight: 32, padding: '0 12px', fontSize: 12.5, whiteSpace: 'nowrap', flexShrink: 0 }}
+            >
+              <Plus size={14} /> New Registration
+            </button>
+          )}
         </div>
       </div>
 
@@ -591,7 +594,7 @@ export const DashboardPage: React.FC = () => {
       )}
 
       {/* New Registration Popup */}
-      {showNewReg && (
+      {canRegister && showNewReg && (
         <div className="modal-backdrop">
           <div className="modal-card">
             <div className="between" style={{ marginBottom: 12 }}>
@@ -599,6 +602,7 @@ export const DashboardPage: React.FC = () => {
               <button type="button" className="small" onClick={() => setShowNewReg(false)}>Close</button>
             </div>
             <RegistrationForm
+              inModal
               onSuccess={(res) => {
                 setShowNewReg(false);
                 setHighlightedPatientId(res.patient_id);
