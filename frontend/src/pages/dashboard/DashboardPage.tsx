@@ -137,7 +137,7 @@ export const DashboardPage: React.FC = () => {
               { key: 'today', label: 'Today' },
               { key: 'week', label: 'Weekly' },
               { key: 'month', label: 'Monthly' },
-              { key: 'all', label: 'Complete Data' },
+              { key: 'all', label: 'Custom Data' },
             ] as const).map((p) => (
               <button
                 key={p.key}

@@ -519,15 +519,30 @@ def test_qa_roles_user_menus_cc_numbering_phc_westgard_and_graphic_pdf(client: T
     client.put(f"/api/v1/admin/platform/users/{cashier_u['id']}/permissions", headers=th, json={"allow": {}, "deny": {}})
 
     # 3. CC-wise Numbering & PHC Compliance
+    import time
     locs = client.get("/api/v1/admin/locations", headers=sh).json()
+    cc_before_list = client.get("/api/v1/admin/cc-numbering", headers=sh).json()
+    prev_inv = next((x for x in cc_before_list if x["location_id"] == locs[0]["id"] and x["kind"] == "INV"), None)
     cc_set = client.post(
         "/api/v1/admin/cc-numbering",
         headers=sh,
-        json={"location_id": locs[0]["id"], "kind": "INV", "prefix": "QAINV-", "frequency": "Daily", "next_value": 5001},
+        json={"location_id": locs[0]["id"], "kind": "INV", "prefix": f"QA{uuid.uuid4().hex[:3].upper()}-", "frequency": "Daily", "next_value": 5001},
     )
     assert cc_set.status_code == 200
     cc_list = client.get("/api/v1/admin/cc-numbering", headers=sh).json()
-    assert any(x["prefix"] == "QAINV-" for x in cc_list)
+    assert any(x["prefix"].startswith("QA") for x in cc_list)
+    # Restore previous prefix & monotonic counter so subsequent tests never collide
+    client.post(
+        "/api/v1/admin/cc-numbering",
+        headers=sh,
+        json={
+            "location_id": locs[0]["id"],
+            "kind": "INV",
+            "prefix": prev_inv["prefix"] if prev_inv and not prev_inv["prefix"].startswith("QA") else "INV-",
+            "frequency": prev_inv["frequency"] if prev_inv else "Daily",
+            "next_value": max(int(time.time()) % 900000 + 10000, (prev_inv["next_value"] if prev_inv else 1000) + 100),
+        },
+    )
 
     phc_items = client.get("/api/v1/admin/phc-compliance", headers=sh).json()
     assert len(phc_items) >= 8
@@ -550,6 +565,99 @@ def test_qa_roles_user_menus_cc_numbering_phc_westgard_and_graphic_pdf(client: T
         assert prev.status_code == 200 and "lab_info" in prev.json()
         pdf_res = client.get(f"/api/v1/reports/{rid_pdf}/pdf?body_style=Range+Bars", headers=sh)
         assert pdf_res.status_code == 200 and pdf_res.content[:4] == b"%PDF"
+
+
+def test_accounting_panel_discounts_cc_doctor_bills_and_direct_approve(client: TestClient):
+    import uuid
+
+    super_token = _login(client, "admin", "admin123")
+    sh = {"Authorization": f"Bearer {super_token}"}
+    suffix = uuid.uuid4().hex[:5].upper()
+
+    # 1. Panel % discount + Multiple Rate Lists under same Panel + Copy Rate List
+    p_res = client.post(
+        "/api/v1/panels",
+        headers=sh,
+        json={"name": f"QA Panel {suffix}", "code": f"QAP{suffix}", "contact": "qa@panel.test", "discount_pct": 12.5},
+    )
+    assert p_res.status_code == 200
+    pid = p_res.json()["id"]
+    assert p_res.json()["discount_pct"] == 12.5
+
+    p_upd = client.put(f"/api/v1/panels/{pid}", headers=sh, json={"discount_pct": 15.0})
+    assert p_upd.status_code == 200 and p_upd.json()["discount_pct"] == 15.0
+
+    rl_res = client.post(
+        f"/api/v1/panels/{pid}/rate-lists",
+        headers=sh,
+        json={"name": f"Executive {suffix}", "discount_pct": 20.0, "copy_from_panel_id": pid},
+    )
+    assert rl_res.status_code == 200
+    rl_id = rl_res.json()["id"]
+
+    panels_all = client.get("/api/v1/panels", headers=sh).json()
+    found_p = next(x for x in panels_all if x["id"] == pid)
+    assert any(rl["id"] == rl_id for rl in found_p["rate_lists"])
+
+    # 2. CC Bills & CC Payment Records
+    cc_before = client.get("/api/v1/cc-bills", headers=sh)
+    assert cc_before.status_code == 200 and len(cc_before.json()["bills"]) >= 1
+    loc_id = cc_before.json()["bills"][0]["location_id"]
+    cc_pay = client.post(f"/api/v1/cc-bills/{loc_id}/pay", headers=sh, json={"amount": 100})
+    assert cc_pay.status_code == 200
+    cc_after = client.get("/api/v1/cc-bills", headers=sh).json()
+    assert len(cc_after["payments"]) >= 1
+
+    # 3. Doctor Bills & Doctor Payment Records
+    docs = client.get("/api/v1/doctor-profit", headers=sh).json()
+    if docs:
+        did = docs[0]["doctor_id"]
+        dp = client.post(f"/api/v1/doctor-profit/{did}/pay", headers=sh, json={"amount": 50})
+        assert dp.status_code == 200
+        d_recs = client.get("/api/v1/doctor-payments", headers=sh)
+        assert d_recs.status_code == 200 and len(d_recs.json()) >= 1
+
+    # 4. Direct Approve without Verify step + history_series max 3 (current + up to 2 previous)
+    tests = client.get("/api/v1/msds/tests", headers=sh).json()
+    if tests:
+        tid = tests[0]["id"]
+        reg = client.post(
+            "/api/v1/registrations",
+            headers=sh,
+            json={
+                "name": f"DirectApprove {suffix}",
+                "age_years": 30,
+                "gender": "Male",
+                "mobile": "03001112233",
+                "test_ids": [tid],
+                "panel_id": pid,
+                "panel_rate_list_id": rl_id,
+                "discount_type": "percent",
+                "discount_value": 15.0,
+                "payment_method": "Cash",
+                "paid_amount": 0,
+            },
+        )
+        assert reg.status_code == 200, reg.text
+        reg_id = reg.json()["registration_id"]
+        res_det = client.get(f"/api/v1/results/{reg_id}", headers=sh).json()
+        if res_det.get("tests"):
+            rt = res_det["tests"][0]
+            rt_id = rt["registration_test_id"]
+            params = rt.get("parameters", [])
+            for p in params:
+                assert len(p.get("history_series", [])) <= 3
+            if params:
+                sv = client.put(
+                    f"/api/v1/results/{rt_id}",
+                    headers=sh,
+                    json={"parameters": [{"parameter_id": params[0]["parameter_id"], "value_text": "10"}]},
+                )
+                assert sv.status_code == 200
+                ap = client.post(f"/api/v1/results/{rt_id}/approve", headers=sh, json={})
+                assert ap.status_code == 200
+                assert ap.json()["status"] == "Approved"
+
 
 
 

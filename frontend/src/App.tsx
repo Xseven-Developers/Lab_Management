@@ -24,6 +24,19 @@ export const App: React.FC = () => {
         localStorage.removeItem('lab_token');
       });
     }
+    const onPopState = (e: PopStateEvent) => {
+      if (e.state && e.state.menu) {
+        useAppStore.setState({ activeMenu: e.state.menu, activeSub: e.state.sub || 'overview' });
+      } else {
+        const hash = window.location.hash.replace(/^#/, '');
+        const [m, s] = hash.split('/');
+        if (m) {
+          useAppStore.setState({ activeMenu: m, activeSub: s || 'overview' });
+        }
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   if (!user) {

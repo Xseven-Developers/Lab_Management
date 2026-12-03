@@ -46,7 +46,7 @@ export const ReportRenderer: React.FC<Props> = ({ detail, printId = 'printable-r
   const labSub = [
     tplCfg.subtitle || labInfo.address || 'Main Boulevard, Lahore',
     labInfo.phone ? `Tel: ${labInfo.phone}` : '',
-    labInfo.phc_reg_number ? `PHC Reg: ${labInfo.phc_reg_number}` : '',
+    labInfo.phc_reg_number ? `Health Care Commission Reg: ${labInfo.phc_reg_number}` : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -211,23 +211,32 @@ export const ReportRenderer: React.FC<Props> = ({ detail, printId = 'printable-r
                       <tr>
                         <th style={{ background: 'transparent', color: '#475569' }}>INVESTIGATION</th>
                         <th style={{ background: 'transparent', color: '#475569' }}>RESULT</th>
+                        {format !== 'Thermal' && <th style={{ background: 'transparent', color: '#475569' }}>PREV HISTORY (UP TO 2)</th>}
                         {format !== 'Thermal' && <th style={{ background: 'transparent', color: '#475569' }}>FLAG</th>}
                         <th style={{ background: 'transparent', color: '#475569' }}>UNIT</th>
                         <th style={{ background: 'transparent', color: '#475569' }}>REFERENCE INTERVAL</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {(t.parameters || []).map((p: any) => (
+                      {(t.parameters || []).map((p: any) => {
+                        const prevTwo = (p.history_series || []).slice(0, -1).slice(-2);
+                        return (
                         <tr key={p.parameter_id}>
                           <td><strong>{p.parameter_name || p.name}</strong></td>
                           <td style={{ fontWeight: p.flag ? 700 : 500, color: p.flag ? '#b91c1c' : '#0f172a' }}>
                             {p.value_text || '—'}
                           </td>
+                          {format !== 'Thermal' && (
+                            <td style={{ fontSize: 11, color: '#64748b' }}>
+                              {prevTwo.length > 0 ? prevTwo.map((h: any) => `${h.value_text}${h.date ? ` (${h.date})` : ''}`).join(' → ') : '—'}
+                            </td>
+                          )}
                           {format !== 'Thermal' && <td>{p.flag ? <FlagBadge flag={p.flag} /> : <span style={{ color: '#059669' }}>Normal</span>}</td>}
                           <td style={{ color: '#64748b' }}>{p.unit}</td>
                           <td style={{ color: '#64748b' }}>{p.normal_range_text}</td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}

@@ -89,7 +89,7 @@ MENU_CATALOG: List[Dict] = [
     },
     {
         "menu": "msds",
-        "label": "MSDS",
+        "label": "Test Settings",
         "submenus": [
             {"key": "tests", "label": "Tests"},
             {"key": "parameters", "label": "Parameters"},

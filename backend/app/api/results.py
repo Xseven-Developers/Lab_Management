@@ -232,7 +232,7 @@ def get_registration_results(
                     )
                     .order_by(Result.entered_at.asc())
                     .all()
-                ][-5:],
+                ][-3:],
             })
         # If test has no parameters (e.g. Blood Group), provide a single virtual/direct entry
         if not params_out and rt.test.code == "BG":
@@ -771,9 +771,10 @@ def _render_report_pdf_bytes(db: Session, rpt: Report, body_style: Optional[str]
             c.setFillColor(colors.HexColor("#475569"))
             c.setFont("Helvetica-Bold", 8.5)
             c.drawString(44, y, "INVESTIGATION")
-            c.drawString(230, y, "RESULT")
-            c.drawString(305, y, "UNIT")
-            c.drawString(375, y, "REFERENCE INTERVAL")
+            c.drawString(215, y, "RESULT")
+            c.drawString(275, y, "PREV (MAX 2)")
+            c.drawString(355, y, "UNIT")
+            c.drawString(405, y, "REFERENCE")
             c.drawString(505, y, "FLAG")
             y -= 13
             c.setFont("Helvetica", 9)
@@ -782,13 +783,31 @@ def _render_report_pdf_bytes(db: Session, rpt: Report, body_style: Optional[str]
                     c.showPage()
                     draw_header_and_footer()
                     y = h - 120
+                prev_hist = (
+                    db.query(Result)
+                    .join(RegistrationTest, Result.registration_test_id == RegistrationTest.id)
+                    .join(Registration, RegistrationTest.registration_id == Registration.id)
+                    .filter(
+                        Registration.patient_id == pat.id,
+                        Registration.id != reg.id,
+                        Result.parameter_id == res.parameter_id,
+                        Result.value_text != "",
+                    )
+                    .order_by(Result.entered_at.desc())
+                    .limit(2)
+                    .all()
+                )
+                prev_str = ", ".join(h_r.value_text for h_r in reversed(prev_hist)) if prev_hist else "—"
                 c.setFillColor(colors.HexColor("#0F172A"))
-                c.drawString(44, y, res.parameter.name[:34])
+                c.drawString(44, y, res.parameter.name[:30])
                 c.setFont("Helvetica-Bold" if res.flag else "Helvetica", 9)
-                c.drawString(230, y, str(res.value_text or "—")[:14])
+                c.drawString(215, y, str(res.value_text or "—")[:10])
+                c.setFont("Helvetica", 8)
+                c.setFillColor(colors.HexColor("#64748B"))
+                c.drawString(275, y, prev_str[:14])
                 c.setFont("Helvetica", 9)
-                c.drawString(305, y, str(res.unit or "")[:12])
-                c.drawString(375, y, str(res.normal_range_text or "—")[:24])
+                c.drawString(355, y, str(res.unit or "")[:9])
+                c.drawString(405, y, str(res.normal_range_text or "—")[:18])
                 c.setFillColor(colors.HexColor("#DC2626" if res.flag else "#059669"))
                 c.drawString(505, y, str(res.flag or "Normal"))
                 y -= 14

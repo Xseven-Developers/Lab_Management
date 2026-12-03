@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { apiFetch } from '../../api/client';
 import { useAppStore } from '../../store/useAppStore';
 import { exportToXlsx, formatDateTime, formatMoney, printSection } from '../../utils/lab';
+import { SearchSelect } from '../../components/ui/SearchSelect';
 
 export const StockModule: React.FC = () => {
   const { activeSub, navigate, showToast } = useAppStore();
@@ -58,12 +59,16 @@ export const StockModule: React.FC = () => {
     apiFetch<any[]>(`/stock/items${q ? `?search=${encodeURIComponent(q)}` : ''}`).then(setItems);
 
   const loadSuppliersAndPOs = async () => {
-    const [sups, pos] = await Promise.all([
+    const [sups, pos, stItems, stAlerts] = await Promise.all([
       apiFetch<any[]>('/stock/suppliers'),
       apiFetch<any[]>('/stock/purchase-orders'),
+      apiFetch<any[]>('/stock/items').catch(() => []),
+      apiFetch<any[]>('/stock/expiry-alerts').catch(() => []),
     ]);
     setSuppliers(sups);
     setPurchaseOrders(pos);
+    setItems(stItems || []);
+    setAlerts(stAlerts || []);
     if (sups.length > 0 && !poSupId) setPoSupId(String(sups[0].id));
   };
 
@@ -405,11 +410,13 @@ export const StockModule: React.FC = () => {
               <div className="grid3" style={{ gap: 10, marginBottom: 12 }}>
                 <div>
                   <label>Supplier *</label>
-                  <select value={poSupId} onChange={(e) => setPoSupId(e.target.value)} style={{ width: '100%' }}>
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                  </select>
+                  <SearchSelect
+                    value={poSupId}
+                    onChange={(v) => setPoSupId(v)}
+                    placeholder="Type supplier name..."
+                    emptyLabel="Select Supplier"
+                    options={suppliers.map((s) => ({ value: String(s.id), label: s.name }))}
+                  />
                 </div>
                 <div>
                   <label>Expected Delivery Date</label>
@@ -420,6 +427,99 @@ export const StockModule: React.FC = () => {
                   <input value={poNotes} onChange={(e) => setPoNotes(e.target.value)} placeholder="Optional PO notes" style={{ width: '100%' }} />
                 </div>
               </div>
+
+              {(() => {
+                const supPOs = purchaseOrders.filter((po) => String(po.supplier_id) === poSupId);
+                const lowStockItems = items.filter((it) => Number(it.qty_available) <= 10);
+                const uniqueStore = Array.from(new Map(items.map((x) => [x.name, x])).values());
+                return (
+                  <div style={{ background: 'var(--surface2)', padding: 10, borderRadius: 8, marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="grid2" style={{ gap: 10 }}>
+                      <div>
+                        <label style={{ fontSize: 12, fontWeight: 600 }}>Copy from Supplier's Previous PO ({supPOs.length})</label>
+                        <select
+                          defaultValue=""
+                          onChange={(e) => {
+                            const found = supPOs.find((p) => String(p.id) === e.target.value);
+                            if (found && Array.isArray(found.items) && found.items.length > 0) {
+                              setPoItems(found.items.map((it: any) => ({
+                                item_name: it.item_name,
+                                category: it.category || 'Reagent',
+                                unit: it.unit || 'kits',
+                                qty: it.qty || 10,
+                                unit_cost: it.unit_cost || 0,
+                                lot_no: '',
+                                expiry_date: '2027-12-31',
+                              })));
+                              showToast(`Loaded items from ${found.po_number}`);
+                            }
+                          }}
+                          style={{ width: '100%' }}
+                        >
+                          <option value="">-- Select previous PO to copy --</option>
+                          {supPOs.map((po) => (
+                            <option key={po.id} value={String(po.id)}>{po.po_number} ({po.order_date}) — {formatMoney(po.total_amount)}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 12, fontWeight: 600 }}>Add Pre-Recorded Store Product ({uniqueStore.length})</label>
+                        <SearchSelect
+                          value=""
+                          onChange={(val) => {
+                            const picked = uniqueStore.find((x: any) => x.name === val);
+                            if (picked) {
+                              setPoItems([...poItems, {
+                                item_name: picked.name,
+                                category: picked.category || 'Reagent',
+                                unit: picked.unit || 'pcs',
+                                qty: 10,
+                                unit_cost: picked.unit_cost || 0,
+                                lot_no: '',
+                                expiry_date: '2027-12-31',
+                              }]);
+                              showToast(`Added ${picked.name} from Store`);
+                            }
+                          }}
+                          placeholder="Search pre-recorded store item..."
+                          emptyLabel="-- Select store product --"
+                          options={uniqueStore.map((x: any) => ({ value: x.name, label: x.name, sub: `${x.category} · Avail: ${x.qty_available}` }))}
+                        />
+                      </div>
+                    </div>
+                    {lowStockItems.length > 0 && (
+                      <div>
+                        <div style={{ fontSize: 11.5, fontWeight: 600, color: '#b45309', marginBottom: 4 }}>
+                          Low Stock Quick-Add ({lowStockItems.length} items ≤ 10 units):
+                        </div>
+                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                          {lowStockItems.slice(0, 8).map((ls: any) => (
+                            <button
+                              key={ls.batch_id}
+                              type="button"
+                              className="small"
+                              onClick={() => {
+                                setPoItems([...poItems, {
+                                  item_name: ls.name,
+                                  category: ls.category || 'Reagent',
+                                  unit: ls.unit || 'pcs',
+                                  qty: 20,
+                                  unit_cost: ls.unit_cost || 0,
+                                  lot_no: '',
+                                  expiry_date: '2027-12-31',
+                                }]);
+                                showToast(`Added low-stock item: ${ls.name}`);
+                              }}
+                            >
+                              + {ls.name} ({ls.qty_available} left)
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="between" style={{ marginBottom: 8 }}>
                 <strong>Order Items</strong>

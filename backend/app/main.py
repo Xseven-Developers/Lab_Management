@@ -55,6 +55,9 @@ def on_startup():
             "ALTER TABLE workflow_rules ADD COLUMN location_id INTEGER",
             "ALTER TABLE users ADD COLUMN custom_permissions_json TEXT",
             "ALTER TABLE tests ADD COLUMN report_body_style VARCHAR(40) DEFAULT 'Standard Table'",
+            "ALTER TABLE panels ADD COLUMN discount_pct NUMERIC(5,2) DEFAULT 0",
+            "ALTER TABLE rate_lists ADD COLUMN panel_id INTEGER",
+            "ALTER TABLE rate_lists ADD COLUMN discount_pct NUMERIC(5,2) DEFAULT 0",
         ):
             try:
                 conn.execute(text(stmt))

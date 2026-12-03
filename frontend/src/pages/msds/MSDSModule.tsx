@@ -1058,7 +1058,7 @@ export const MSDSModule: React.FC = () => {
                     value={editorModal.report_body_style}
                     onChange={(e) => setEditorModal({ ...editorModal, report_body_style: e.target.value })}
                   >
-                    <option value="Standard Table">Standard Table (PHC Clinical)</option>
+                    <option value="Standard Table">Standard Table (Health Care Commission)</option>
                     <option value="Trend Cards">Graphical Trend Cards (Sparklines)</option>
                     <option value="Range Bars">Range Slider Bars (Optimal / High)</option>
                     <option value="Trend Slope">Historical Trend Slope</option>

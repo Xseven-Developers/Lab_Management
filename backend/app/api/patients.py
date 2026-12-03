@@ -376,6 +376,7 @@ class RegistrationCreateRequest(BaseModel):
     ghcc_number: Optional[str] = None
     doctor_id: Optional[int] = None
     panel_id: Optional[int] = None
+    panel_rate_list_id: Optional[int] = None
     patient_type: str = "Self"
     priority: str = "Routine"
     collection_type: str = "In Lab"
@@ -520,10 +521,18 @@ def create_registration(
     db.add(reg)
     db.flush()
 
+    from app.db.models import Rate
     subtotal = Decimal("0.00")
     tests = db.query(Test).filter(Test.lab_id == user.lab_id, Test.id.in_(payload.test_ids)).all()
+    rl_rates = {}
+    if payload.panel_rate_list_id:
+        for rr in db.query(Rate).filter(Rate.rate_list_id == payload.panel_rate_list_id).all():
+            rl_rates[rr.test_id] = Decimal(rr.rate)
     for idx, t in enumerate(tests, start=1):
-        rate_val, rate_src = resolve_test_rate(db, user.lab_id, t, loc_id, payload.doctor_id, payload.panel_id)
+        if t.id in rl_rates:
+            rate_val, rate_src = rl_rates[t.id], "Panel Rate List"
+        else:
+            rate_val, rate_src = resolve_test_rate(db, user.lab_id, t, loc_id, payload.doctor_id, payload.panel_id)
         subtotal += rate_val
         rt = RegistrationTest(
             registration_id=reg.id,

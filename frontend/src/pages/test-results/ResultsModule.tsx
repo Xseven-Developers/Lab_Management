@@ -178,16 +178,16 @@ export const ResultsModule: React.FC = () => {
     return (
       <div>
         <h1>Pending Reports</h1>
-        <div className="sub">Pending results, pending verification, pending approval, and urgent queue</div>
+        <div className="sub">Pending results, saved results awaiting approval, and urgent queue</div>
         <div className="kpis">
           <div className="kpi-card shade-1" style={{ cursor: 'pointer' }} onClick={() => setPendingFilter('Pending')}>
             <div><div className="kpi-lbl">Pending Results</div><div className="kpi-num">{cntPending}</div></div>
           </div>
           <div className="kpi-card shade-2" style={{ cursor: 'pointer' }} onClick={() => setPendingFilter('Saved')}>
-            <div><div className="kpi-lbl">Pending Verification</div><div className="kpi-num">{cntSaved}</div></div>
+            <div><div className="kpi-lbl">Pending Approval</div><div className="kpi-num">{cntSaved}</div></div>
           </div>
-          <div className="kpi-card shade-3" style={{ cursor: 'pointer' }} onClick={() => setPendingFilter('Verified')}>
-            <div><div className="kpi-lbl">Pending Approval</div><div className="kpi-num">{cntVerified}</div></div>
+          <div className="kpi-card shade-3" style={{ cursor: 'pointer' }} onClick={() => setPendingFilter('Returned')}>
+            <div><div className="kpi-lbl">Returned</div><div className="kpi-num">{allPendingTests.filter((x) => x.status === 'Returned').length}</div></div>
           </div>
           <div className="kpi-card shade-4" style={{ cursor: 'pointer' }} onClick={() => setPendingFilter('Urgent')}>
             <div><div className="kpi-lbl">Urgent Pending</div><div className="kpi-num">{cntUrgent}</div></div>
@@ -197,7 +197,7 @@ export const ResultsModule: React.FC = () => {
           <div className="between" style={{ marginBottom: 12 }}>
             <strong>Pending Items ({filtered.length})</strong>
             <div className="seg">
-              {['All', 'Pending', 'Saved', 'Verified', 'Returned', 'Urgent'].map((f) => (
+              {['All', 'Pending', 'Saved', 'Returned', 'Urgent'].map((f) => (
                 <button key={f} type="button" className={pendingFilter === f ? 'active' : ''} onClick={() => setPendingFilter(f)}>
                   {f}
                 </button>
@@ -566,7 +566,6 @@ export const ResultsModule: React.FC = () => {
               { k: 'All', lbl: 'All' },
               { k: 'Pending', lbl: 'Pending' },
               { k: 'Saved', lbl: 'Saved' },
-              { k: 'Verified', lbl: 'Verified' },
               { k: 'Approved', lbl: 'Approved' },
             ].map((b) => (
               <button
@@ -811,7 +810,7 @@ export const ResultsModule: React.FC = () => {
                           />
                         )}
                         <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 4 }}>
-                          Add reusable interpretation text in MSDS → Interpretations.
+                          Add reusable interpretation text in Admin → Test Settings → Interpretations.
                         </div>
                       </div>
                     );
@@ -960,7 +959,7 @@ export const ResultsModule: React.FC = () => {
                                     saveTest(rt);
                                   } else if (e.ctrlKey && e.key === 'Enter') {
                                     e.preventDefault();
-                                    doTestAction(rt.registration_test_id, 'verify');
+                                    doTestAction(rt.registration_test_id, 'approve');
                                   }
                                 }}
                                 onChange={(e) => {

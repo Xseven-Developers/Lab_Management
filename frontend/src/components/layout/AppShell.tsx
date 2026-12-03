@@ -15,7 +15,7 @@ const MASTER_ADMIN_MENUS = [
   { sub: 'master-labs', label: '2. Labs & Logins' },
   { sub: 'master-modules', label: '3. Menu & Module Flags' },
   { sub: 'master-overrides', label: '4. Lab Settings Override' },
-  { sub: 'master-msds', label: '5. Global MSDS Master' },
+  { sub: 'master-msds', label: '5. Global Test Settings Master' },
   { sub: 'master-quotas', label: '6. Billing & Quotas' },
   { sub: 'master-agents', label: '7. Hardware & OS Agents' },
   { sub: 'master-support', label: '8. Support & Audit' },
@@ -25,7 +25,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const {
     user, viewMode, setViewMode, theme, toggleTheme,
     activeMenu, activeSub, navHistory, navigate, goBack, previewRole, setPreviewRole,
-    setSelectedRegistrationId, exitImpersonation, logout, toast
+    setSelectedRegistrationId, selectedLocationId, setSelectedLocationId, exitImpersonation, logout, toast
   } = useAppStore();
   const isImpersonating = Boolean(localStorage.getItem('lab_master_token'));
   const [globalQ, setGlobalQ] = useState('');
@@ -33,6 +33,13 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const [expandedSide, setExpandedSide] = useState<string>(activeMenu);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth > 960);
   const [isMobile, setIsMobile] = useState<boolean>(() => window.innerWidth <= 960);
+  const [locations, setLocations] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (user?.role_code === 'super') {
+      apiFetch<any[]>('/admin/locations').then(setLocations).catch(() => {});
+    }
+  }, [user?.id, user?.role_code]);
 
   useEffect(() => {
     const onResize = () => {
@@ -76,9 +83,19 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   if (!user) return null;
 
   const effectivePerms = getEffectivePermissions(user, previewRole);
-  const visibleMenus = user.menu_catalog.filter(
-    (m) => (effectivePerms[m.menu] || []).length > 0
-  );
+  const hasAdminMenu = (effectivePerms['admin'] || []).length > 0;
+  const visibleMenus = user.menu_catalog
+    .filter((m) => (effectivePerms[m.menu] || []).length > 0 && !(hasAdminMenu && m.menu === 'msds'))
+    .map((m) => {
+      if (m.menu === 'admin' && (effectivePerms['msds'] || []).length > 0) {
+        const msdsCat = user.menu_catalog.find((x) => x.menu === 'msds');
+        const msdsSubs = (msdsCat?.submenus || [])
+          .filter((s) => (effectivePerms['msds'] || []).includes(s.key))
+          .map((s) => ({ ...s, key: `msds:${s.key}`, label: `Test Settings: ${s.label}` }));
+        return { ...m, submenus: [...m.submenus, ...msdsSubs] };
+      }
+      return m;
+    });
 
   const activeMenuObj = user.menu_catalog.find((m) => m.menu === activeMenu);
   const activeSubObj = activeMenuObj?.submenus.find((s) => s.key === activeSub);
@@ -119,7 +136,21 @@ export const AppShell: React.FC<Props> = ({ children }) => {
           <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--accent)', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
             Lab Software
           </div>
-          <span className="tag blue hide-sm">{user.location_name}</span>
+          {user.role_code === 'super' ? (
+            <select
+              value={selectedLocationId ? String(selectedLocationId) : ''}
+              onChange={(e) => setSelectedLocationId(e.target.value ? Number(e.target.value) : null)}
+              title="Select Collection Center (Super Admin only)"
+              style={{ minHeight: 30, fontSize: 12, fontWeight: 600 }}
+            >
+              <option value="">All Centers ({user.location_name})</option>
+              {locations.map((loc) => (
+                <option key={loc.id} value={String(loc.id)}>{loc.name} ({loc.code})</option>
+              ))}
+            </select>
+          ) : (
+            <span className="tag blue hide-sm" title="Collection Center is locked for your role">{user.location_name}</span>
+          )}
         </div>
 
         {/* Global Search */}
@@ -302,37 +333,46 @@ export const AppShell: React.FC<Props> = ({ children }) => {
               ))
             : visibleMenus.map((m) => {
             const allowedSubs = m.submenus.filter((s) =>
-              (effectivePerms[m.menu] || []).includes(s.key)
+              s.key.startsWith('msds:')
+                ? (effectivePerms['msds'] || []).includes(s.key.slice(5))
+                : (effectivePerms[m.menu] || []).includes(s.key)
             );
-            const isActive = activeMenu === m.menu;
+            const isActive = activeMenu === m.menu || (m.menu === 'admin' && activeMenu === 'msds');
             return (
               <div key={m.menu} className="menubar-item">
                 <button
                   type="button"
                   className={`menubar-btn ${isActive ? 'active' : ''}`}
-                  onClick={() => navigate(m.menu, allowedSubs[0]?.key)}
+                  onClick={() => {
+                    const firstKey = allowedSubs[0]?.key;
+                    if (firstKey?.startsWith('msds:')) navigate('msds', firstKey.slice(5));
+                    else navigate(m.menu, firstKey);
+                  }}
                 >
                   {m.label}
                   {allowedSubs.length > 1 && <ChevronDown size={13} />}
                 </button>
                 {allowedSubs.length > 0 && (
                   <div className="menubar-drop">
-                    {allowedSubs.map((s) => (
-                      <button
-                        key={s.key}
-                        type="button"
-                        onClick={() => navigate(m.menu, s.key)}
-                        style={{
-                          fontWeight: activeMenu === m.menu && activeSub === s.key ? 600 : 400,
-                          color:
-                            activeMenu === m.menu && activeSub === s.key
-                              ? 'var(--accent)'
-                              : 'var(--text)',
-                        }}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
+                    {allowedSubs.map((s) => {
+                      const isMsdsSub = s.key.startsWith('msds:');
+                      const subVal = isMsdsSub ? s.key.slice(5) : s.key;
+                      const targetMenu = isMsdsSub ? 'msds' : m.menu;
+                      const subActive = activeMenu === targetMenu && activeSub === subVal;
+                      return (
+                        <button
+                          key={s.key}
+                          type="button"
+                          onClick={() => navigate(targetMenu, subVal)}
+                          style={{
+                            fontWeight: subActive ? 600 : 400,
+                            color: subActive ? 'var(--accent)' : 'var(--text)',
+                          }}
+                        >
+                          {s.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -421,10 +461,12 @@ export const AppShell: React.FC<Props> = ({ children }) => {
                 })
               : visibleMenus.map((m) => {
               const allowedSubs = m.submenus.filter((s) =>
-                (effectivePerms[m.menu] || []).includes(s.key)
+                s.key.startsWith('msds:')
+                  ? (effectivePerms['msds'] || []).includes(s.key.slice(5))
+                  : (effectivePerms[m.menu] || []).includes(s.key)
               );
-              const isOpen = expandedSide === m.menu;
-              const isActive = activeMenu === m.menu;
+              const isOpen = expandedSide === m.menu || (m.menu === 'admin' && activeMenu === 'msds');
+              const isActive = activeMenu === m.menu || (m.menu === 'admin' && activeMenu === 'msds');
               return (
                 <div key={m.menu} style={{ marginBottom: 4 }}>
                   <button
@@ -432,7 +474,9 @@ export const AppShell: React.FC<Props> = ({ children }) => {
                     onClick={() => {
                       setExpandedSide(isOpen ? '' : m.menu);
                       if (allowedSubs.length === 1) {
-                        navigate(m.menu, allowedSubs[0].key);
+                        const fk = allowedSubs[0].key;
+                        if (fk.startsWith('msds:')) navigate('msds', fk.slice(5));
+                        else navigate(m.menu, fk);
                         if (isMobile) setSidebarOpen(false);
                       }
                     }}
@@ -451,34 +495,33 @@ export const AppShell: React.FC<Props> = ({ children }) => {
                   </button>
                   {isOpen && allowedSubs.length > 1 && (
                     <div style={{ paddingLeft: 12, marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      {allowedSubs.map((s) => (
-                        <button
-                          key={s.key}
-                          type="button"
-                          onClick={() => {
-                            navigate(m.menu, s.key);
-                            if (isMobile) setSidebarOpen(false);
-                          }}
-                          style={{
-                            width: '100%',
-                            justifyContent: 'flex-start',
-                            border: 'none',
-                            minHeight: 32,
-                            background:
-                              activeMenu === m.menu && activeSub === s.key
-                                ? 'var(--accent-bg)'
-                                : 'transparent',
-                            color:
-                              activeMenu === m.menu && activeSub === s.key
-                                ? 'var(--accent)'
-                                : 'var(--muted)',
-                            fontWeight:
-                              activeMenu === m.menu && activeSub === s.key ? 600 : 400,
-                          }}
-                        >
-                          {s.label}
-                        </button>
-                      ))}
+                      {allowedSubs.map((s) => {
+                        const isMsdsSub = s.key.startsWith('msds:');
+                        const subVal = isMsdsSub ? s.key.slice(5) : s.key;
+                        const targetMenu = isMsdsSub ? 'msds' : m.menu;
+                        const subActive = activeMenu === targetMenu && activeSub === subVal;
+                        return (
+                          <button
+                            key={s.key}
+                            type="button"
+                            onClick={() => {
+                              navigate(targetMenu, subVal);
+                              if (isMobile) setSidebarOpen(false);
+                            }}
+                            style={{
+                              width: '100%',
+                              justifyContent: 'flex-start',
+                              border: 'none',
+                              minHeight: 32,
+                              background: subActive ? 'var(--accent-bg)' : 'transparent',
+                              color: subActive ? 'var(--accent)' : 'var(--muted)',
+                              fontWeight: subActive ? 600 : 400,
+                            }}
+                          >
+                            {s.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

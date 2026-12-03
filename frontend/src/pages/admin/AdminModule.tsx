@@ -1652,7 +1652,7 @@ export const AdminModule: React.FC = () => {
             </div>
 
             <div className="panel">
-              <h3 style={{ marginTop: 0 }}>PHC (Punjab Healthcare Commission) Compliance Control</h3>
+              <h3 style={{ marginTop: 0 }}>Health Care Commission Compliance Control</h3>
               <table>
                 <thead><tr><th>Code</th><th>Category</th><th>Requirement</th><th>Status</th></tr></thead>
                 <tbody>
@@ -1691,7 +1691,7 @@ export const AdminModule: React.FC = () => {
           <div>
             <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0 }}>5. Global MSDS Master Catalog</h1>
+                <h1 style={{ margin: 0 }}>5. Global Test Settings Master Catalog</h1>
                 <div className="sub" style={{ marginBottom: 0 }}>
                   Starter tests, parameters &amp; reference ranges — push into any new or existing lab in 1 click
                 </div>
@@ -3099,10 +3099,10 @@ export const AdminModule: React.FC = () => {
         </div>
 
         <div className="panel">
-          <h3>PHC (Punjab Healthcare Commission) Mandatory Compliance Standards</h3>
-          <div className="sub" style={{ marginBottom: 10 }}>Track mandatory PHC diagnostic licensing, EQAS, biohazard waste, calibration, temperature &amp; SOP requirements</div>
+          <h3>Health Care Commission Mandatory Compliance Standards</h3>
+          <div className="sub" style={{ marginBottom: 10 }}>Track mandatory Health Care Commission diagnostic licensing, EQAS, biohazard waste, calibration, temperature &amp; SOP requirements</div>
           <table>
-            <thead><tr><th>Standard</th><th>Category</th><th>PHC Requirement</th><th>Status</th><th>Evidence / Remarks</th></tr></thead>
+            <thead><tr><th>Standard</th><th>Category</th><th>Health Care Commission Requirement</th><th>Status</th><th>Evidence / Remarks</th></tr></thead>
             <tbody>
               {phcItems.map((it) => (
                 <tr key={it.id}>
@@ -3184,7 +3184,6 @@ export const AdminModule: React.FC = () => {
                     <option>Lab Owned (Without Bill)</option>
                     <option>Cash</option>
                     <option>Credit</option>
-                    <option>Prepaid Security</option>
                   </select>
                 </td>
                 <td className="num-col">{l.outstanding ?? 0}</td>
