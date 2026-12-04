@@ -79,6 +79,10 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
       return;
     }
     const updateOffset = () => {
+      if (window.innerWidth <= 640) {
+        setStickyTop(4);
+        return;
+      }
       const hdr = document.querySelector('header.app-header')?.getBoundingClientRect().height || 54;
       const bar = document.querySelector('nav.menubar')?.getBoundingClientRect().height || 0;
       setStickyTop(Math.round(hdr + bar + 4));
@@ -237,7 +241,7 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
     return () => window.removeEventListener('online', onOnline);
   }, []);
 
-  const canChangeCC = user?.role_code === 'super' && !user?.location_id && !previewRole && locations.length > 0;
+  const canChangeCC = Boolean(user?.actions?.change_cc) && !previewRole && locations.length > 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -322,11 +326,13 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
           position: 'sticky',
           top: stickyTop,
           zIndex: 45,
-          background: 'var(--surface)',
+          background: 'color-mix(in srgb, var(--surface-solid) 94%, var(--accent-bg))',
+          backdropFilter: 'blur(16px)',
+          WebkitBackdropFilter: 'blur(16px)',
           border: '1.5px solid var(--accent)',
-          borderRadius: 10,
+          borderRadius: 12,
           padding: '10px 14px',
-          boxShadow: '0 6px 18px rgba(15, 23, 42, 0.12)',
+          boxShadow: '0 8px 24px rgba(29, 78, 216, 0.14)',
         }}
       >
         <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>

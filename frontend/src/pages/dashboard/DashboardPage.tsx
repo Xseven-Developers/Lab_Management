@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Users, FilePlus, TestTube, ClipboardList, AlertTriangle,
-  Wallet, Clock, Package, Plus, SlidersHorizontal,
-  TrendingUp, TrendingDown
+  Wallet, Clock, Package, Plus, SlidersHorizontal
 } from 'lucide-react';
 import { apiFetch } from '../../api/client';
 import { getEffectivePermissions, useAppStore } from '../../store/useAppStore';
@@ -111,7 +110,7 @@ export const DashboardPage: React.FC = () => {
   const firstRev = coords.length > 0 ? (coords[0].revenue || 0) : 0;
   const lastRev = coords.length > 0 ? (coords[coords.length - 1].revenue || 0) : 0;
   const overallUp = lastRev >= firstRev;
-  const growthColor = overallUp ? '#16a34a' : '#dc2626';
+  const growthColor = 'var(--accent)';
 
   // Rounded Pill Bar Chart ("Patient & Center Flow")
   const centerBars: any[] = (data.center_payments || []).slice(0, 7);
@@ -130,7 +129,7 @@ export const DashboardPage: React.FC = () => {
             {user?.role_name} · {user?.location_name} · {new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
           </div>
         </div>
-        <div className="row" style={{ gap: 6, flexWrap: 'nowrap', alignItems: 'center', overflowX: 'auto' }}>
+        <div className="dash-controls">
           <div className="seg" style={{ background: 'var(--bg)', borderRadius: 8, padding: 2, border: '1px solid var(--border)', flexShrink: 0 }}>
             {([
               { key: 'today', label: 'Today' },
@@ -195,38 +194,39 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Minimal White KPI Cards (matching screenshot) */}
-      <div className="dash-kpi-grid">
-        {displayedCards.map((c) => {
+      {/* Blue Glass KPI Cards (Left Circular Icon, White Text, Tabular Numbers) */}
+      <div className="kpis">
+        {displayedCards.map((c, idx) => {
           const Icon = c.icon;
+          const shadeClass = `shade-${(idx % 4) + 1}`;
           return (
-            <div key={c.key} className="dash-kpi-card">
-              <div className="dash-kpi-head">
-                <Icon size={15} style={{ color: 'var(--muted)' }} />
-                <span>{c.label}</span>
+            <div key={c.key} className={`kpi-card ${shadeClass}`}>
+              <div className="kpi-icon">
+                <Icon size={18} strokeWidth={2} />
               </div>
-              <div className="dash-kpi-val">{c.val}</div>
-              <div className="dash-kpi-trend" style={{ color: c.up ? '#10b981' : '#ef4444' }}>
-                {c.up ? <TrendingUp size={13} /> : <TrendingDown size={13} />}
-                <span>{c.trend}</span>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div className="kpi-lbl">{c.label}</div>
+                <div className="kpi-num">{c.val}</div>
+                <div className="kpi-trend">
+                  {c.up ? '▲' : '▼'} {c.trend}
+                </div>
               </div>
             </div>
           );
         })}
       </div>
 
-      {/* Professional Area/Line Chart + Rounded Pill Bar Chart */}
+      {/* Main Theme Blue Line Chart + Center Flow Bar Chart */}
       <div className="dash-charts-grid">
-        {/* Business Growth Trend Area Chart (Green = Growth, Red = Decrease) */}
         <div className="panel" style={{ marginBottom: 0 }}>
           <div className="between" style={{ marginBottom: 8 }}>
-            <div className="row" style={{ gap: 8 }}>
+            <div className="row" style={{ gap: 10 }}>
               <h2 style={{ margin: 0, fontSize: 15 }}>Business Growth Trend</h2>
               <span className={`tag ${overallUp ? 'green' : 'crit'}`}>
                 {overallUp ? '▲ Growth' : '▼ Decrease'}
               </span>
             </div>
-            <span style={{ fontSize: 12, color: 'var(--muted)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 10px' }}>
+            <span style={{ fontSize: 12, color: 'var(--muted)' }}>
               {period === 'today' ? 'Today' : period === 'week' ? 'Last 7 Days' : period === 'month' ? 'Last 12 Days' : `${dateFrom} → ${dateTo}`}
             </span>
           </div>
@@ -238,17 +238,18 @@ export const DashboardPage: React.FC = () => {
                   top: 4,
                   right: 12,
                   background: 'var(--surface)',
-                  border: '1px solid var(--border)',
+                  backdropFilter: 'blur(12px)',
+                  border: '1px solid var(--glass-border)',
                   borderRadius: 10,
                   padding: '6px 12px',
-                  boxShadow: '0 4px 14px rgba(15, 23, 42, 0.12)',
+                  boxShadow: 'var(--shadow)',
                   fontSize: 12,
                   pointerEvents: 'none',
                 }}
               >
                 <div style={{ color: 'var(--muted)', fontSize: 11 }}>{activePt.label}</div>
                 <div>
-                  <strong style={{ fontSize: 14, color: growthColor }}>{formatMoney(activePt.revenue)}</strong>{' '}
+                  <strong style={{ fontSize: 14, color: 'var(--accent)' }}>{formatMoney(activePt.revenue)}</strong>{' '}
                   <span style={{ color: 'var(--muted)' }}>({activePt.registrations} reg)</span>
                 </div>
               </div>
@@ -256,8 +257,8 @@ export const DashboardPage: React.FC = () => {
             <svg viewBox={`0 0 ${svgW} ${svgH}`} style={{ width: '100%', height: 220 }}>
               <defs>
                 <linearGradient id="revAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={growthColor} stopOpacity="0.28" />
-                  <stop offset="100%" stopColor={growthColor} stopOpacity="0.01" />
+                  <stop offset="0%" stopColor="#1D4ED8" stopOpacity="0.24" />
+                  <stop offset="100%" stopColor="#1D4ED8" stopOpacity="0.01" />
                 </linearGradient>
               </defs>
               {[0, 0.25, 0.5, 0.75, 1].map((f) => {
@@ -266,31 +267,15 @@ export const DashboardPage: React.FC = () => {
                 const lbl = val >= 1000 ? `${Math.round(val / 1000)}k` : String(val);
                 return (
                   <g key={f}>
-                    <line x1={padL} y1={gy} x2={svgW - padR} y2={gy} stroke="var(--border)" strokeWidth="1" />
-                    <text x={padL - 8} y={gy + 3} textAnchor="end" fontSize="10" fill="#94a3b8">
+                    <line x1={padL} y1={gy} x2={svgW - padR} y2={gy} stroke="var(--border)" strokeWidth="1" strokeDasharray="3 3" />
+                    <text x={padL - 8} y={gy + 3} textAnchor="end" fontSize="10" fill="var(--muted)">
                       {lbl}
                     </text>
                   </g>
                 );
               })}
               {areaPath && <path d={areaPath} fill="url(#revAreaGrad)" />}
-              {coords.slice(1).map((c, idx) => {
-                const prev = coords[idx];
-                const segUp = (c.revenue || 0) >= (prev.revenue || 0);
-                const segColor = segUp ? '#16a34a' : '#dc2626';
-                return (
-                  <line
-                    key={`seg-${idx}`}
-                    x1={prev.x}
-                    y1={prev.y}
-                    x2={c.x}
-                    y2={c.y}
-                    stroke={segColor}
-                    strokeWidth="2.6"
-                    strokeLinecap="round"
-                  />
-                );
-              })}
+              {linePath && <path d={linePath} fill="none" stroke={growthColor} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />}
               {activePt && (
                 <line
                   x1={activePt.x}
@@ -304,8 +289,6 @@ export const DashboardPage: React.FC = () => {
               )}
               {coords.map((c, i) => {
                 const isActive = activePt?.label === c.label;
-                const prevRev = i > 0 ? (coords[i - 1].revenue || 0) : (c.revenue || 0);
-                const ptColor = (c.revenue || 0) >= prevRev ? '#16a34a' : '#dc2626';
                 return (
                   <g
                     key={i}
@@ -317,11 +300,11 @@ export const DashboardPage: React.FC = () => {
                       cx={c.x}
                       cy={c.y}
                       r={isActive ? 5 : 3.2}
-                      fill={isActive ? ptColor : 'var(--surface)'}
-                      stroke={ptColor}
+                      fill={isActive ? growthColor : 'var(--surface-solid)'}
+                      stroke={growthColor}
                       strokeWidth="2"
                     />
-                    <text x={c.x} y={svgH - 8} textAnchor="middle" fontSize="10" fill="#94a3b8">
+                    <text x={c.x} y={svgH - 8} textAnchor="middle" fontSize="10" fill="var(--muted)">
                       {c.label}
                     </text>
                   </g>
@@ -331,11 +314,11 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Center / Patient Flow Rounded Pill Bar Chart */}
+        {/* Collection Center Flow Bar Chart */}
         <div className="panel" style={{ marginBottom: 0 }}>
           <div className="between" style={{ marginBottom: 12 }}>
             <h2 style={{ margin: 0, fontSize: 15 }}>Collection Center Flow &amp; Collections</h2>
-            <span style={{ fontSize: 12, color: 'var(--muted)', border: '1px solid var(--border)', borderRadius: 8, padding: '4px 10px' }}>
+            <span style={{ fontSize: 12, color: 'var(--muted)' }}>
               {period === 'today' ? 'Today' : period === 'week' ? 'Week' : 'Month'}
             </span>
           </div>
@@ -353,16 +336,17 @@ export const DashboardPage: React.FC = () => {
                     top: 0,
                     right: 8,
                     background: 'var(--surface)',
-                    border: '1px solid var(--border)',
+                    backdropFilter: 'blur(12px)',
+                    border: '1px solid var(--glass-border)',
                     borderRadius: 10,
                     padding: '6px 12px',
-                    boxShadow: '0 4px 14px rgba(15, 23, 42, 0.12)',
+                    boxShadow: 'var(--shadow)',
                     fontSize: 11.5,
                   }}
                 >
                   <div style={{ fontWeight: 600, marginBottom: 2 }}>{centerBars[activeBarIdx].center}</div>
-                  <div style={{ color: '#0d9488' }}>Received: {formatMoney(centerBars[activeBarIdx].received)}</div>
-                  <div style={{ color: '#1d4ed8' }}>Remaining: {formatMoney(centerBars[activeBarIdx].remaining)}</div>
+                  <div style={{ color: 'var(--st-green)', fontWeight: 600 }}>Received: {formatMoney(centerBars[activeBarIdx].received)}</div>
+                  <div style={{ color: 'var(--accent)', fontWeight: 600 }}>Remaining: {formatMoney(centerBars[activeBarIdx].remaining)}</div>
                 </div>
               )}
               <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', height: 175, gap: 10 }}>
@@ -390,7 +374,7 @@ export const DashboardPage: React.FC = () => {
                           width: '100%',
                           height: 145,
                           background: 'var(--surface2)',
-                          borderRadius: 12,
+                          borderRadius: 10,
                           display: 'flex',
                           alignItems: 'flex-end',
                           overflow: 'hidden',
@@ -400,9 +384,9 @@ export const DashboardPage: React.FC = () => {
                           style={{
                             width: '100%',
                             height: `${pct}%`,
-                            background: isSel ? '#0d9488' : 'var(--border2)',
-                            borderRadius: 12,
-                            transition: 'height 0.25s ease, background 0.2s ease',
+                            background: isSel ? 'var(--accent)' : 'rgba(29, 78, 216, 0.28)',
+                            borderRadius: 10,
+                            transition: 'height 0.22s ease, background 0.2s ease',
                           }}
                         />
                       </div>
@@ -446,24 +430,9 @@ export const DashboardPage: React.FC = () => {
                   }}
                 >
                   <div className="row" style={{ gap: 10 }}>
-                    <div
-                      style={{
-                        width: 36,
-                        height: 36,
-                        borderRadius: '50%',
-                        background: 'var(--red-bg)',
-                        color: 'var(--red)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontWeight: 700,
-                        fontSize: 12,
-                      }}
-                    >
-                      CR
-                    </div>
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 13 }}>
+                        <span className="tag crit" style={{ marginRight: 6 }}>CRITICAL</span>
                         {c.patient_name} — {c.parameter}: {c.value}
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--muted)' }}>

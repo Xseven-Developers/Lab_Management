@@ -960,6 +960,22 @@ def test_master_catalog_ranges_administrator_label_and_six_doctor_pdf(client: Te
     gulberg_patients = client.get("/api/v1/patients?search=Locked CC Check", headers=gh).json()
     assert len(gulberg_patients) >= 1 and "Gulberg" in gulberg_patients[0]["location_name"]
 
+    # 5. Super Admin has change_cc by default; role-wise & CC-wise assignment works and reverts cleanly
+    admin_me = client.get("/api/v1/auth/me", headers=sh).json()
+    assert admin_me["actions"]["change_cc"] is True
+    g_me = client.get("/api/v1/auth/me", headers=gh).json()
+    assert g_me["actions"]["change_cc"] is False
+
+    # Enable CC-wise change_cc on Gulberg (loc_id=2), verify, then disable
+    locs = client.get("/api/v1/admin/locations", headers=sh).json()
+    gul_loc = next(l for l in locs if "Gulberg" in l["name"])
+    client.patch(f"/api/v1/admin/locations/{gul_loc['id']}", headers=sh, json={"allow_cc_change": True})
+    g_me2 = client.get("/api/v1/auth/me", headers=gh).json()
+    assert g_me2["actions"]["change_cc"] is True
+    client.patch(f"/api/v1/admin/locations/{gul_loc['id']}", headers=sh, json={"allow_cc_change": False})
+    g_me3 = client.get("/api/v1/auth/me", headers=gh).json()
+    assert g_me3["actions"]["change_cc"] is False
+
 
 
 

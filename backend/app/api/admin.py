@@ -37,6 +37,12 @@ def require_tadmin(user: User = Depends(get_current_user)) -> User:
 def list_locations(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     from app.db.models import Invoice
     locs = db.query(Location).filter(Location.lab_id == user.lab_id).all()
+    cc_settings = {
+        s.setting_key: s.setting_value
+        for s in db.query(LabSetting)
+        .filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key.like("cc_allow_change_%"))
+        .all()
+    }
     out = []
     for l in locs:
         outstanding = sum(
@@ -53,6 +59,7 @@ def list_locations(user: User = Depends(get_current_user), db: Session = Depends
             "is_active": l.is_active,
             "security_amount": float(l.security_amount) if l.security_amount is not None else None,
             "outstanding": outstanding,
+            "allow_cc_change": cc_settings.get(f"cc_allow_change_{l.id}") == "1",
         })
     return out
 
@@ -61,6 +68,7 @@ class LocationSecurityUpdate(BaseModel):
     security_amount: Optional[float] = None
     is_active: Optional[bool] = None
     payment_type: Optional[str] = None
+    allow_cc_change: Optional[bool] = None
 
 
 @router.patch("/locations/{location_id}")
@@ -74,14 +82,23 @@ def update_location_security(
     loc = db.query(Location).filter(Location.id == location_id, Location.lab_id == user.lab_id).first()
     if not loc:
         raise HTTPException(status_code=404, detail="Location not found")
-    loc.security_amount = Decimal(str(payload.security_amount)) if payload.security_amount is not None else None
+    if "security_amount" in payload.model_fields_set:
+        loc.security_amount = Decimal(str(payload.security_amount)) if payload.security_amount is not None else None
     if payload.is_active is not None:
         loc.is_active = payload.is_active
     if payload.payment_type is not None:
         loc.payment_type = payload.payment_type
-    write_audit(db, user, "UPDATE_LOCATION_SECURITY", "location", loc.code, new_value=f"payment_type={loc.payment_type}, security={loc.security_amount}, active={loc.is_active}")
+    if payload.allow_cc_change is not None:
+        skey = f"cc_allow_change_{loc.id}"
+        row = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == skey).first()
+        sval = "1" if payload.allow_cc_change else "0"
+        if not row:
+            db.add(LabSetting(lab_id=user.lab_id, setting_key=skey, setting_value=sval))
+        else:
+            row.setting_value = sval
+    write_audit(db, user, "UPDATE_LOCATION_SECURITY", "location", loc.code, new_value=f"payment_type={loc.payment_type}, security={loc.security_amount}, active={loc.is_active}, allow_cc_change={payload.allow_cc_change}")
     db.commit()
-    return {"id": loc.id, "security_amount": float(loc.security_amount) if loc.security_amount is not None else None, "is_active": loc.is_active}
+    return {"id": loc.id, "security_amount": float(loc.security_amount) if loc.security_amount is not None else None, "is_active": loc.is_active, "allow_cc_change": payload.allow_cc_change}
 
 
 class LocationCreate(BaseModel):
@@ -358,6 +375,8 @@ def list_roles(user: User = Depends(get_current_user), db: Session = Depends(get
                 actions[p.action] = True
             else:
                 sub_map.setdefault(p.menu_key, []).append(p.submenu_key)
+        if r.code == "super":
+            actions.setdefault("change_cc", True)
         out.append({
             "id": r.id,
             "name": r.name,

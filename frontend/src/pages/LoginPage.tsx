@@ -53,7 +53,7 @@ export const LoginPage: React.FC = () => {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        background: 'var(--bg)',
+        background: 'var(--bg-canvas)',
         padding: 16,
       }}
     >

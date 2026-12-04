@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Search, Bell, Sun, Moon, LayoutGrid, PanelLeft, LogOut,
+  Search, Bell, Palette, LayoutGrid, PanelLeft, LogOut,
   ChevronDown, ChevronRight, Menu, ArrowLeft
 } from 'lucide-react';
-import { useAppStore, getEffectivePermissions } from '../../store/useAppStore';
+import { useAppStore, getEffectivePermissions, ThemeVariant } from '../../store/useAppStore';
 import { apiFetch } from '../../api/client';
 
 interface Props {
@@ -23,7 +23,7 @@ const MASTER_ADMIN_MENUS = [
 
 export const AppShell: React.FC<Props> = ({ children }) => {
   const {
-    user, viewMode, setViewMode, theme, toggleTheme,
+    user, viewMode, setViewMode, theme, setTheme,
     activeMenu, activeSub, navHistory, navigate, goBack, previewRole, setPreviewRole,
     setSelectedRegistrationId, selectedLocationId, setSelectedLocationId, exitImpersonation, logout, toast
   } = useAppStore();
@@ -228,9 +228,20 @@ export const AppShell: React.FC<Props> = ({ children }) => {
               <PanelLeft size={14} /> Sidebar
             </button>
           </div>
-          <button type="button" className="small" onClick={toggleTheme} title="Toggle Theme">
-            {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-          </button>
+          <label className="row" style={{ gap: 4, margin: 0 }} title="Switch Application Theme">
+            <Palette size={14} style={{ color: 'var(--accent)' }} />
+            <select
+              aria-label="Theme Variant"
+              value={theme}
+              onChange={(e) => setTheme(e.target.value as ThemeVariant)}
+              style={{ minHeight: 32, fontSize: 12, padding: '2px 8px' }}
+            >
+              <option value="liquid-glass-blue">Liquid Glass Blue</option>
+              <option value="professional">Professional</option>
+              <option value="liquid-glass-light">Liquid Glass Light</option>
+              <option value="liquid-glass-dark">Liquid Glass Dark</option>
+            </select>
+          </label>
           <button
             type="button"
             className="small"
@@ -554,14 +565,17 @@ export const AppShell: React.FC<Props> = ({ children }) => {
             bottom: 20,
             left: '50%',
             transform: 'translateX(-50%)',
-            background: '#1f2430',
-            color: '#fff',
+            background: 'var(--surface)',
+            backdropFilter: 'blur(16px)',
+            WebkitBackdropFilter: 'blur(16px)',
+            color: 'var(--text)',
+            border: '1px solid var(--glass-border)',
             padding: '10px 18px',
-            borderRadius: 8,
+            borderRadius: 10,
             fontSize: 13,
             fontWeight: 500,
             zIndex: 200,
-            boxShadow: '0 6px 20px rgba(0,0,0,0.25)',
+            boxShadow: 'var(--shadow)',
           }}
         >
           {toast}

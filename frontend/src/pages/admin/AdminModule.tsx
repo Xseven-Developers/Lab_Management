@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch } from '../../api/client';
-import { useAppStore } from '../../store/useAppStore';
+import { useAppStore, ThemeVariant } from '../../store/useAppStore';
 import { formatDateTime, formatMoney } from '../../utils/lab';
 
 export const AdminModule: React.FC = () => {
-  const { user, activeSub, showToast, startImpersonation, navigate } = useAppStore();
+  const { user, activeSub, showToast, startImpersonation, navigate, theme, setTheme } = useAppStore();
   const [locations, setLocations] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [rolesData, setRolesData] = useState<any>({ roles: [], catalog: [] });
@@ -486,6 +486,7 @@ export const AdminModule: React.FC = () => {
                   { key: 'approve_report', label: 'Approve & Release Reports' },
                   { key: 'return_result', label: 'Return for Correction' },
                   { key: 'print_report', label: 'Print & Download Reports' },
+                  { key: 'change_cc', label: 'Change CC on Registration' },
                 ].map((act) => (
                   <label key={act.key} className="row" style={{ gap: 4, cursor: 'pointer' }}>
                     <input
@@ -3277,6 +3278,33 @@ export const AdminModule: React.FC = () => {
         <h1>Main Collection Center Settings</h1>
         <div className="sub">Configure laboratory name, currency, dashboard cards &amp; WhatsApp message templates</div>
         <div className="panel">
+          <h3>Appearance &amp; Theme Variant (Saved Per User)</h3>
+          <div className="sub" style={{ marginBottom: 10 }}>
+            Default is Liquid Glass Blue. Choice applies instantly across all screens without reload.
+          </div>
+          <div className="seg" style={{ flexWrap: 'wrap' }}>
+            {([
+              { id: 'liquid-glass-blue', label: 'Liquid Glass Blue (Default)' },
+              { id: 'professional', label: 'Professional' },
+              { id: 'liquid-glass-light', label: 'Liquid Glass Light' },
+              { id: 'liquid-glass-dark', label: 'Liquid Glass Dark' },
+            ] as const).map((tv) => (
+              <button
+                key={tv.id}
+                type="button"
+                className={theme === tv.id ? 'active' : ''}
+                onClick={() => {
+                  setTheme(tv.id as ThemeVariant);
+                  showToast(`Theme switched to ${tv.label}`);
+                }}
+              >
+                {tv.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="panel">
           <h3>Laboratory Profile &amp; Currency</h3>
           <div className="grid3">
             <div><label>Lab / Software Name</label><input defaultValue={localStorage.getItem('lab_display_name') || 'Lab Software'} onChange={(e) => localStorage.setItem('lab_display_name', e.target.value)} style={{ width: '100%' }} /></div>
@@ -3530,6 +3558,22 @@ export const AdminModule: React.FC = () => {
                   <option>Cash</option>
                   <option>Credit</option>
                 </select>
+                <label className="row" style={{ gap: 6, fontSize: 12, cursor: 'pointer', margin: 0 }}>
+                  <input
+                    type="checkbox"
+                    disabled={user?.role_code !== 'super' || Boolean(user?.location_id)}
+                    checked={Boolean(l.allow_cc_change)}
+                    onChange={async (e) => {
+                      await apiFetch(`/admin/locations/${l.id}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ allow_cc_change: e.target.checked }),
+                      });
+                      showToast(`CC Change at Registration ${e.target.checked ? 'enabled' : 'locked'} for ${l.name}`);
+                      loadCentersAndUsers();
+                    }}
+                  />
+                  <span>Allow CC Change at Registration (CC-wise)</span>
+                </label>
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                   <button
                     type="button"

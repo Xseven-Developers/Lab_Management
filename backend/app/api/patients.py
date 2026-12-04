@@ -432,8 +432,9 @@ def create_registration(
         if cur_smps >= int(max_smp_row.setting_value):
             raise HTTPException(status_code=403, detail=f"Monthly sample quota reached ({max_smp_row.setting_value}). Contact Platform Owner.")
 
-    is_unrestricted_super = bool(user.role and user.role.code == "super" and user.location_id is None)
-    if is_unrestricted_super and payload.location_id:
+    from app.core.permissions import get_user_actions
+    can_change_cc = get_user_actions(db, user).get("change_cc", False)
+    if can_change_cc and payload.location_id:
         loc_id = payload.location_id
     else:
         loc_id = resolve_location_scope(user, None)
