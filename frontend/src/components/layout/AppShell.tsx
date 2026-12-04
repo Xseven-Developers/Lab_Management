@@ -40,15 +40,24 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const [suppressedMenu, setSuppressedMenu] = useState<string | null>(null);
 
   useEffect(() => {
-    if (user?.role_code === 'super') {
-      apiFetch<any[]>('/admin/locations').then(setLocations).catch(() => {});
+    const syncIfStale = () => {
+      if (!user) return;
+      if (user.role_code === 'super') {
+        apiFetch<any[]>('/admin/locations').then(setLocations).catch(() => {});
+      }
       const adminCat = user.menu_catalog?.find((m) => m.menu === 'admin');
       const acctCat = user.menu_catalog?.find((m) => m.menu === 'accounting');
-      if ((adminCat && !adminCat.submenus.some((s) => s.key === 'test-settings')) || (acctCat && !acctCat.submenus.some((s) => s.key === 'cc-bills'))) {
+      const missingNew =
+        (adminCat && !adminCat.submenus.some((s) => s.key === 'test-settings')) ||
+        (acctCat && !acctCat.submenus.some((s) => s.key === 'cc-bills'));
+      if (missingNew) {
         useAppStore.getState().loadMe().catch(() => {});
       }
-    }
-  }, [user?.id, user?.role_code]);
+    };
+    syncIfStale();
+    window.addEventListener('focus', syncIfStale);
+    return () => window.removeEventListener('focus', syncIfStale);
+  }, [user?.id, user?.role_code, user?.menu_catalog]);
 
   useEffect(() => {
     if (!user || user.role_code === 'tadmin') return;
