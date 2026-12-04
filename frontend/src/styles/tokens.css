@@ -516,6 +516,15 @@ tbody tr:hover td { background: var(--accent-bg); }
   transform: translateY(0) scale(1);
   transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 180ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
 }
+.menubar-item.menu-suppressed .menubar-drop,
+.menubar-item.menu-suppressed:hover .menubar-drop,
+.menubar-item.menu-suppressed:focus-within .menubar-drop {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(4px) scale(0.985);
+  transition: opacity 110ms ease, transform 110ms ease, visibility 0s linear 110ms;
+}
 .menubar-drop button {
   width: 100%;
   justify-content: flex-start;
