@@ -33,6 +33,11 @@ def list_invoices(
     if scope_loc:
         q = q.filter(Invoice.location_id == scope_loc)
     invs = q.order_by(Invoice.id.desc()).limit(200).all()
+    inv_ids = [inv.id for inv in invs]
+    pay_methods_by_inv: dict = {}
+    if inv_ids:
+        for p in db.query(Payment).filter(Payment.invoice_id.in_(inv_ids), Payment.deleted_at.is_(None)).all():
+            pay_methods_by_inv.setdefault(p.invoice_id, set()).add(p.method)
     out = []
     for inv in invs:
         reg = inv.registration
@@ -41,6 +46,7 @@ def list_invoices(
             sq = search.lower().strip()
             if sq not in inv.invoice_number.lower() and sq not in pat.name.lower() and sq not in pat.mr_number.lower() and sq not in reg.lab_number.lower():
                 continue
+        pay_methods = sorted(pay_methods_by_inv.get(inv.id, set()))
         out.append({
             "id": inv.id,
             "invoice_number": inv.invoice_number,
@@ -48,8 +54,15 @@ def list_invoices(
             "lab_number": reg.lab_number,
             "mr_number": pat.mr_number,
             "patient_name": pat.name,
+            "patient_age": pat.age_years,
+            "patient_gender": pat.gender,
+            "patient_mobile": pat.mobile,
+            "patient_type": reg.patient_type,
+            "doctor_name": reg.doctor.name if reg.doctor else "Self / Walk-in",
             "panel_name": reg.panel.name if reg.panel else None,
             "location_name": inv.location.name if inv.location else "",
+            "location_code": inv.location.code if inv.location else "",
+            "location_type": inv.location.payment_type if inv.location else "Main Lab",
             "subtotal": float(inv.subtotal),
             "discount_amount": float(inv.discount_amount),
             "discount_beared_by_lab_pct": float(inv.discount_beared_by_lab_pct),
@@ -59,8 +72,11 @@ def list_invoices(
             "total": float(inv.total),
             "paid": float(inv.paid),
             "balance": float(inv.balance),
+            "payment_method": ", ".join(pay_methods) if pay_methods else "Cash",
+            "payment_status": "Paid" if float(inv.balance) <= 0 else ("Partial" if float(inv.paid) > 0 else "Due"),
             "issued_at": inv.issued_at.isoformat(),
             "tests": ", ".join(rt.test.code for rt in reg.tests),
+            "test_items": [{"code": rt.test.code, "name": rt.test.name, "rate": float(rt.rate)} for rt in reg.tests if rt.test],
         })
     return out
 
@@ -1349,3 +1365,139 @@ def get_cc_bill_detail(
         "rows": rows,
         "totals": {"gross": tot_gross, "discount": tot_disc, "net": tot_net, "paid": tot_paid, "balance": max(0.0, tot_net - tot_paid)},
     }
+
+
+class GeneratedBillCreateIn(BaseModel):
+    bill_type: str  # cc | doctor
+    target_id: int
+    target_name: str
+    date_from: str
+    date_to: str
+    due_date: Optional[str] = None
+    extra_discount: float = 0.0
+    send_now: bool = False
+    rows: List[dict] = []
+    totals: dict = {}
+
+
+@router.get("/generated-bills")
+def list_generated_bills(
+    bill_type: Optional[str] = Query(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    import json
+    from app.db.models import GeneratedBill
+    q = db.query(GeneratedBill).filter(GeneratedBill.lab_id == user.lab_id)
+    if bill_type:
+        q = q.filter(GeneratedBill.bill_type == bill_type)
+    if user.location_id is not None and bill_type == "cc":
+        q = q.filter(GeneratedBill.target_id == user.location_id)
+    bills = q.order_by(GeneratedBill.id.desc()).all()
+    out = []
+    for b in bills:
+        try:
+            items = json.loads(b.items_json or "[]")
+        except Exception:
+            items = []
+        out.append({
+            "id": b.id,
+            "bill_number": b.bill_number,
+            "bill_type": b.bill_type,
+            "target_id": b.target_id,
+            "target_name": b.target_name,
+            "date_from": b.date_from,
+            "date_to": b.date_to,
+            "due_date": b.due_date,
+            "patient_count": b.patient_count,
+            "gross_amount": float(b.gross_amount),
+            "discount_amount": float(b.discount_amount),
+            "net_amount": float(b.net_amount),
+            "paid_amount": float(b.paid_amount),
+            "balance_due": float(b.balance_due),
+            "status": b.status,
+            "sent_at": b.sent_at.isoformat() if b.sent_at else None,
+            "created_at": b.created_at.isoformat(),
+            "items": items,
+        })
+    return out
+
+
+@router.post("/generated-bills")
+def create_generated_bill(payload: GeneratedBillCreateIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    import json
+    from app.db.models import GeneratedBill
+    prefix = "CCB" if payload.bill_type == "cc" else "DRB"
+    cnt = db.query(GeneratedBill).filter(GeneratedBill.lab_id == user.lab_id, GeneratedBill.bill_type == payload.bill_type).count()
+    bill_num = f"{prefix}-{cnt + 1:04d}"
+    gross = Decimal(str(payload.totals.get("gross", 0) or 0))
+    disc = Decimal(str(payload.totals.get("discount", 0) or 0)) + Decimal(str(payload.extra_discount or 0))
+    net = max(Decimal("0.00"), Decimal(str(payload.totals.get("net", 0) or 0)) - Decimal(str(payload.extra_discount or 0)))
+    paid = Decimal(str(payload.totals.get("paid", 0) or 0))
+    bal = max(Decimal("0.00"), net - paid)
+    st = "Paid" if net > 0 and bal <= 0 else ("Sent" if payload.send_now else "Generated")
+    gb = GeneratedBill(
+        lab_id=user.lab_id,
+        bill_number=bill_num,
+        bill_type=payload.bill_type,
+        target_id=payload.target_id,
+        target_name=payload.target_name,
+        date_from=payload.date_from,
+        date_to=payload.date_to,
+        due_date=payload.due_date,
+        patient_count=len(payload.rows),
+        gross_amount=gross,
+        discount_amount=disc,
+        net_amount=net,
+        paid_amount=paid,
+        balance_due=bal,
+        status=st,
+        sent_at=datetime.utcnow() if payload.send_now else None,
+        items_json=json.dumps(payload.rows),
+    )
+    db.add(gb)
+    write_audit(db, user, "CREATE_GENERATED_BILL", payload.bill_type, bill_num, new_value=f"{payload.target_name} ({len(payload.rows)} patients)")
+    db.commit()
+    db.refresh(gb)
+    return {"id": gb.id, "bill_number": gb.bill_number, "status": gb.status}
+
+
+@router.post("/generated-bills/{bill_id}/send")
+def send_generated_bill(bill_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.db.models import GeneratedBill
+    gb = db.query(GeneratedBill).filter(GeneratedBill.id == bill_id, GeneratedBill.lab_id == user.lab_id).first()
+    if not gb:
+        raise HTTPException(status_code=404, detail="Generated bill not found")
+    if gb.status == "Generated":
+        gb.status = "Sent"
+    gb.sent_at = datetime.utcnow()
+    write_audit(db, user, "SEND_GENERATED_BILL", gb.bill_type, gb.bill_number, new_value=gb.target_name)
+    db.commit()
+    return {"sent": True, "status": gb.status}
+
+
+class GeneratedBillPayIn(BaseModel):
+    amount: float
+    method: str = "Cash"
+    notes: Optional[str] = None
+
+
+@router.post("/generated-bills/{bill_id}/pay")
+def pay_generated_bill(bill_id: int, payload: GeneratedBillPayIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.db.models import GeneratedBill
+    gb = db.query(GeneratedBill).filter(GeneratedBill.id == bill_id, GeneratedBill.lab_id == user.lab_id).first()
+    if not gb:
+        raise HTTPException(status_code=404, detail="Generated bill not found")
+    amt = Decimal(str(payload.amount or 0))
+    if amt <= 0:
+        raise HTTPException(status_code=400, detail="Payment amount must be positive")
+    gb.paid_amount = Decimal(gb.paid_amount) + amt
+    gb.balance_due = max(Decimal("0.00"), Decimal(gb.net_amount) - Decimal(gb.paid_amount))
+    gb.status = "Paid" if gb.balance_due <= 0 else "Partial"
+    if gb.bill_type == "doctor":
+        doc = db.query(Doctor).filter(Doctor.id == gb.target_id, Doctor.lab_id == user.lab_id).first()
+        if doc:
+            doc.paid_amount = Decimal(doc.paid_amount or 0) + amt
+    write_audit(db, user, "PAY_GENERATED_BILL", gb.bill_type, gb.bill_number, new_value=f"Paid Rs {amt} ({payload.method})")
+    db.commit()
+    return {"paid": True, "status": gb.status, "balance_due": float(gb.balance_due)}

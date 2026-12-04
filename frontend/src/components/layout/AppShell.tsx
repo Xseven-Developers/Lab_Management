@@ -43,7 +43,8 @@ export const AppShell: React.FC<Props> = ({ children }) => {
     if (user?.role_code === 'super') {
       apiFetch<any[]>('/admin/locations').then(setLocations).catch(() => {});
       const adminCat = user.menu_catalog?.find((m) => m.menu === 'admin');
-      if (adminCat && !adminCat.submenus.some((s) => s.key === 'test-settings')) {
+      const acctCat = user.menu_catalog?.find((m) => m.menu === 'accounting');
+      if ((adminCat && !adminCat.submenus.some((s) => s.key === 'test-settings')) || (acctCat && !acctCat.submenus.some((s) => s.key === 'cc-bills'))) {
         useAppStore.getState().loadMe().catch(() => {});
       }
     }

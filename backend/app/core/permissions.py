@@ -48,11 +48,12 @@ MENU_CATALOG: List[Dict] = [
             {"key": "invoices", "label": "Invoices"},
             {"key": "payments", "label": "Payments"},
             {"key": "center-rates", "label": "CC Rates"},
+            {"key": "cc-bills", "label": "CC Bills"},
             {"key": "doctor-rates", "label": "Doctor Rates"},
             {"key": "panel-rates", "label": "Panel Rates"},
             {"key": "packages", "label": "Packages"},
-            {"key": "doctor-profit", "label": "Doctor Profit"},
-            {"key": "corporate", "label": "Corporate"},
+            {"key": "doctor-profit", "label": "Doctor Bills & Profit"},
+            {"key": "corporate", "label": "CC Bills & Corporate"},
             {"key": "summary", "label": "Summary Reports"},
         ],
     },
@@ -148,7 +149,12 @@ def get_user_permissions(db: Session, user: User) -> Dict[str, List[str]]:
             disabled_set = set(x.strip() for x in disabled_row.setting_value.split(",") if x.strip())
 
     result: Dict[str, List[str]] = {}
-    if role_code == "super":
+    super_cust_row = (
+        db.query(LabSetting)
+        .filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == "super_role_customized")
+        .first()
+    ) if role_code == "super" else None
+    if role_code == "super" and not (super_cust_row and super_cust_row.setting_value == "true"):
         for m in MENU_CATALOG:
             if m["menu"] not in disabled_set:
                 result[m["menu"]] = [s["key"] for s in m["submenus"] if not (m["menu"] == "admin" and s["key"] == "tadmin")]
@@ -160,6 +166,8 @@ def get_user_permissions(db: Session, user: User) -> Dict[str, List[str]]:
         )
         for r in rows:
             if r.menu_key in disabled_set or r.menu_key == "_actions":
+                continue
+            if role_code == "super" and r.menu_key == "admin" and r.submenu_key == "tadmin":
                 continue
             result.setdefault(r.menu_key, [])
             if r.submenu_key not in result[r.menu_key]:
@@ -190,7 +198,7 @@ def get_user_actions(db: Session, user: User) -> Dict[str, bool]:
     from app.db.models import LabSetting
 
     role_code = user.role.code if user.role else ""
-    if role_code in ("tadmin", "super") and user.location_id is None:
+    if role_code == "tadmin":
         return {
             "add_payment": True,
             "edit_payment": True,
@@ -203,6 +211,28 @@ def get_user_actions(db: Session, user: User) -> Dict[str, bool]:
             "print_report": True,
             "change_cc": True,
         }
+    if role_code == "super":
+        super_acts = {
+            "add_payment": True,
+            "edit_payment": True,
+            "delete_payment": True,
+            "edit_result": True,
+            "verify_result": True,
+            "approve_report": True,
+            "return_result": True,
+            "export_excel": True,
+            "print_report": True,
+            "change_cc": True,
+        }
+        s_row = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == "super_actions_json").first()
+        if s_row and s_row.setting_value:
+            try:
+                ov_acts = json.loads(s_row.setting_value)
+                for k, v in ov_acts.items():
+                    super_acts[k] = bool(v)
+            except Exception:
+                pass
+        return super_acts
     rows = (
         db.query(RolePermission)
         .filter(

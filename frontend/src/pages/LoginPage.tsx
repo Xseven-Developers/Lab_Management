@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Eye, EyeOff, FlaskConical, Lock, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { apiFetch, getApiBase } from '../api/client';
 import { useAppStore } from '../store/useAppStore';
 
@@ -7,6 +8,8 @@ export const LoginPage: React.FC = () => {
   const [mode, setMode] = useState<'login' | 'patient-portal'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
+  const [mousePos, setMousePos] = useState<{ x: string; y: string }>({ x: '12%', y: '12%' });
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [portalQuery, setPortalQuery] = useState('');
@@ -47,21 +50,28 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'var(--bg-canvas)',
-        padding: 16,
-      }}
-    >
-      <div className="panel" style={{ width: '100%', maxWidth: mode === 'patient-portal' ? 560 : 420, padding: 28 }}>
-        <div style={{ textAlign: 'center', marginBottom: 18 }}>
-          <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--accent)' }}>Lab Software</div>
-          <div style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Medical Laboratory Management System
+    <div className="login-canvas">
+      <div
+        className="login-glass-card"
+        style={{
+          maxWidth: mode === 'patient-portal' ? 560 : 420,
+          ['--mx' as any]: mousePos.x,
+          ['--my' as any]: mousePos.y,
+        }}
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const x = Math.round(((e.clientX - rect.left) / rect.width) * 100);
+          const y = Math.round(((e.clientY - rect.top) / rect.height) * 100);
+          setMousePos({ x: `${x}%`, y: `${y}%` });
+        }}
+      >
+        <div style={{ textAlign: 'center', marginBottom: 20 }}>
+          <div className="login-brand-mark">
+            <FlaskConical size={22} strokeWidth={2.2} />
+          </div>
+          <div style={{ fontSize: 21, fontWeight: 700, color: 'var(--text)', letterSpacing: '-0.02em' }}>Lab Software</div>
+          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 2 }}>
+            Diagnostic Laboratory Management Platform
           </div>
         </div>
 
@@ -188,31 +198,54 @@ export const LoginPage: React.FC = () => {
         ) : (
         <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
-            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 5, fontWeight: 500 }}>
               Username
             </label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="Enter username"
-              required
-              autoFocus
-              style={{ width: '100%' }}
-            />
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <UserIcon size={15} style={{ position: 'absolute', left: 12, color: 'var(--muted)', pointerEvents: 'none' }} />
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Enter username"
+                required
+                autoFocus
+                style={{ width: '100%', paddingLeft: 36, height: 40, borderRadius: 10 }}
+              />
+            </div>
           </div>
           <div>
-            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+            <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 5, fontWeight: 500 }}>
               Password
             </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter password"
-              required
-              style={{ width: '100%' }}
-            />
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <Lock size={15} style={{ position: 'absolute', left: 12, color: 'var(--muted)', pointerEvents: 'none' }} />
+              <input
+                type={showPass ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                required
+                style={{ width: '100%', paddingLeft: 36, paddingRight: 38, height: 40, borderRadius: 10 }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPass((s) => !s)}
+                aria-label={showPass ? 'Hide password' : 'Show password'}
+                style={{
+                  position: 'absolute',
+                  right: 6,
+                  minHeight: 28,
+                  padding: '0 6px',
+                  border: 'none',
+                  background: 'transparent',
+                  boxShadow: 'none',
+                  color: 'var(--muted)',
+                }}
+              >
+                {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
           </div>
           {isHostedWithoutApi && (
             <div>
@@ -224,18 +257,35 @@ export const LoginPage: React.FC = () => {
                 value={apiUrl}
                 onChange={(e) => setApiUrl(e.target.value)}
                 placeholder="https://lab-management-api.onrender.com"
-                style={{ width: '100%' }}
+                style={{ width: '100%', height: 40, borderRadius: 10 }}
               />
             </div>
           )}
           {errorMsg && (
-            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '8px 10px', borderRadius: 6, fontSize: 12.5 }}>
+            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '8px 10px', borderRadius: 8, fontSize: 12.5 }}>
               {errorMsg}
             </div>
           )}
-          <button type="submit" className="primary" style={{ justifyContent: 'center', marginTop: 4 }} disabled={loading}>
+          <button
+            type="submit"
+            className="primary"
+            style={{
+              justifyContent: 'center',
+              marginTop: 6,
+              height: 42,
+              borderRadius: 10,
+              fontSize: 14,
+              fontWeight: 600,
+              backgroundImage: 'radial-gradient(circle at 0% 0%, rgba(255, 255, 255, 0.24) 0%, transparent 55%)',
+            }}
+            disabled={loading}
+          >
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 11.5, color: 'var(--muted)', marginTop: 4 }}>
+            <ShieldCheck size={13} />
+            <span>CC-Isolated · Role-Controlled · Encrypted Session</span>
+          </div>
         </form>
         )}
       </div>

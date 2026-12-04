@@ -439,6 +439,7 @@ export const AdminModule: React.FC = () => {
                   });
                   const fresh = await apiFetch('/admin/roles');
                   setRolesData(fresh);
+                  await useAppStore.getState().loadMe();
                   showToast('Role permissions saved');
                 }}
               >
@@ -2835,6 +2836,38 @@ export const AdminModule: React.FC = () => {
                             </div>
                           ))}
                         </div>
+                        <div style={{ marginTop: 12, padding: 12, border: '1px solid var(--border)', borderRadius: 10 }}>
+                          <strong style={{ fontSize: 12.5, display: 'block', marginBottom: 8 }}>Action &amp; Feature Controls ({labSelectedRole.name})</strong>
+                          <div className="row" style={{ gap: 14, flexWrap: 'wrap' }}>
+                            {[
+                              { key: 'change_cc', label: 'Change CC on Registration' },
+                              { key: 'add_payment', label: 'Add Payment' },
+                              { key: 'edit_payment', label: 'Edit Payment' },
+                              { key: 'delete_payment', label: 'Delete Payment' },
+                              { key: 'edit_result', label: 'Edit Results' },
+                              { key: 'verify_result', label: 'Verify Results' },
+                              { key: 'approve_report', label: 'Approve Reports' },
+                              { key: 'print_report', label: 'Print Reports' },
+                              { key: 'export_excel', label: 'Export Excel' },
+                            ].map((act) => (
+                              <label key={act.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(labSelectedRole.actions?.[act.key])}
+                                  onChange={(e) => {
+                                    const nextRole = {
+                                      ...labSelectedRole,
+                                      actions: { ...(labSelectedRole.actions || {}), [act.key]: e.target.checked },
+                                    };
+                                    setLabSelectedRole(nextRole);
+                                    setLabRolesData({ ...labRolesData, roles: labRolesData.roles.map((r) => (r.id === nextRole.id ? nextRole : r)) });
+                                  }}
+                                />
+                                {act.label}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                     );
                   })()}
@@ -3583,6 +3616,7 @@ export const AdminModule: React.FC = () => {
                         body: JSON.stringify({ allow_cc_change: e.target.checked }),
                       });
                       showToast(`CC Change at Registration ${e.target.checked ? 'enabled' : 'locked'} for ${l.name}`);
+                      await useAppStore.getState().loadMe();
                       loadCentersAndUsers();
                     }}
                   />
@@ -3694,8 +3728,17 @@ export const AdminModule: React.FC = () => {
                     {(u.full_name || u.username || 'U').slice(0, 2).toUpperCase()}
                   </div>
                   <div>
-                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>{u.full_name}</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}><code>@{u.username}</code> · {formatDateTime(u.last_login_at)}</div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {u.full_name}
+                      {u.is_current_user ? (
+                        <span className="tag blue" style={{ fontSize: 11 }}>● Logged In (You)</span>
+                      ) : u.is_online ? (
+                        <span className="tag green" style={{ fontSize: 11 }}>● Online</span>
+                      ) : null}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                      <code>@{u.username}</code> · {u.last_login_at ? `Last seen ${formatDateTime(u.last_login_at)}` : 'Never logged in'}
+                    </div>
                   </div>
                 </div>
                 <span className={`tag ${u.is_active ? 'green' : 'crit'}`}>{u.is_active ? 'Active' : 'Inactive'}</span>

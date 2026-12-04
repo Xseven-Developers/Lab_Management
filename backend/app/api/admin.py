@@ -140,6 +140,7 @@ def list_users(user: User = Depends(get_current_user), db: Session = Depends(get
                 cp = json.loads(u.custom_permissions_json)
             except Exception:
                 pass
+        is_online = bool(u.last_login_at and (datetime.utcnow() - u.last_login_at).total_seconds() < 900)
         out.append({
             "id": u.id,
             "username": u.username,
@@ -152,6 +153,8 @@ def list_users(user: User = Depends(get_current_user), db: Session = Depends(get
             "is_active": u.is_active,
             "custom_permissions": cp,
             "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
+            "is_online": is_online,
+            "is_current_user": u.id == user.id,
         })
     return out
 
@@ -1250,6 +1253,8 @@ def platform_reset_password(target_user_id: int, payload: ResetPasswordIn, user:
 @router.get("/platform/laboratories/{lab_id}/roles")
 def list_platform_lab_roles(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
     roles = db.query(Role).filter(Role.lab_id == lab_id).all()
+    super_cust = db.query(LabSetting).filter(LabSetting.lab_id == lab_id, LabSetting.setting_key == "super_role_customized").first()
+    super_acts_row = db.query(LabSetting).filter(LabSetting.lab_id == lab_id, LabSetting.setting_key == "super_actions_json").first()
     out = []
     for r in roles:
         perms = db.query(RolePermission).filter(RolePermission.role_id == r.id, RolePermission.allowed == True).all()
@@ -1260,6 +1265,15 @@ def list_platform_lab_roles(lab_id: int, user: User = Depends(require_tadmin), d
                 actions[p.action] = True
             else:
                 menu_map.setdefault(p.menu_key, []).append(p.submenu_key)
+        if r.code == "super" and not (super_cust and super_cust.setting_value == "true"):
+            for m in MENU_CATALOG:
+                menu_map[m["menu"]] = [s["key"] for s in m["submenus"] if not (m["menu"] == "admin" and s["key"] == "tadmin")]
+            actions = {k: True for k in ("add_payment", "edit_payment", "delete_payment", "edit_result", "verify_result", "approve_report", "return_result", "export_excel", "print_report", "change_cc")}
+        elif r.code == "super" and super_acts_row and super_acts_row.setting_value:
+            try:
+                actions.update(json.loads(super_acts_row.setting_value))
+            except Exception:
+                pass
         out.append({"id": r.id, "name": r.name, "code": r.code, "permissions": menu_map, "actions": actions})
     return {"roles": out, "catalog": MENU_CATALOG}
 
@@ -1276,6 +1290,14 @@ def update_platform_lab_role_perms(lab_id: int, role_id: int, payload: RolePermi
     for act_key, allowed in payload.actions.items():
         if allowed:
             db.add(RolePermission(role_id=role.id, menu_key="_actions", submenu_key="_actions", action=act_key, allowed=True))
+    if role.code == "super":
+        for sk, sv in [("super_role_customized", "true"), ("super_actions_json", json.dumps(payload.actions or {}))]:
+            srow = db.query(LabSetting).filter(LabSetting.lab_id == lab_id, LabSetting.setting_key == sk).first()
+            if not srow:
+                db.add(LabSetting(lab_id=lab_id, setting_key=sk, setting_value=sv, is_locked=True))
+            else:
+                srow.setting_value = sv
+                srow.is_locked = True
     write_audit(db, user, "PLATFORM_UPDATE_ROLE_PERMS", "role", f"lab={lab_id}:{role.name}")
     db.commit()
     return {"updated": True}
