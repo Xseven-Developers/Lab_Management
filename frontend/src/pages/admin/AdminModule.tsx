@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch } from '../../api/client';
-import { useAppStore } from '../../store/useAppStore';
-import { formatDateTime } from '../../utils/lab';
+import { useAppStore, ThemeVariant } from '../../store/useAppStore';
+import { formatDateTime, formatMoney } from '../../utils/lab';
 
 export const AdminModule: React.FC = () => {
-  const { activeSub, showToast, startImpersonation, navigate } = useAppStore();
+  const { user, activeSub, showToast, startImpersonation, navigate, theme, setTheme } = useAppStore();
   const [locations, setLocations] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [rolesData, setRolesData] = useState<any>({ roles: [], catalog: [] });
@@ -59,6 +59,7 @@ export const AdminModule: React.FC = () => {
   const [uPass, setUPass] = useState('');
   const [uRoleId, setURoleId] = useState('');
   const [uLocId, setULocId] = useState('');
+  const [lockedUserCC, setLockedUserCC] = useState<{ id: number; name: string } | null>(null);
   const [newRuleModal, setNewRuleModal] = useState<{ label: string } | null>(null);
   const [securityModal, setSecurityModal] = useState<{ id: number; name: string; amount: string } | null>(null);
   const [resetPassModal, setResetPassModal] = useState<{ id: number; username: string; password: string } | null>(null);
@@ -90,6 +91,7 @@ export const AdminModule: React.FC = () => {
   const [platformOverview, setPlatformOverview] = useState<any>(null);
   const [platformAgents, setPlatformAgents] = useState<any[]>([]);
   const [msdsMaster, setMsdsMaster] = useState<any[]>([]);
+  const [msdsSearch, setMsdsSearch] = useState('');
   const [moduleLabId, setModuleLabId] = useState<string>('');
   const [labModules, setLabModules] = useState<{ disabled_modules: string[]; modules: any[] }>({ disabled_modules: [], modules: [] });
   const [overrideLabId, setOverrideLabId] = useState<string>('');
@@ -378,20 +380,34 @@ export const AdminModule: React.FC = () => {
             + Create New Role
           </button>
         </div>
-        <div className="row" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 6 }}>
-          {rolesData.roles.map((r: any) => (
-            <button
-              key={r.id}
-              type="button"
-              className={selectedRole?.id === r.id ? 'primary' : ''}
-              onClick={() => {
-                setSelectedRole(r);
-                setLabUserOverrideId('');
-              }}
-            >
-              {r.name} ({r.code})
-            </button>
-          ))}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 10, marginBottom: 14 }}>
+          {rolesData.roles.map((r: any) => {
+            const empCount = users.filter((u) => u.role_id === r.id).length;
+            const isSel = selectedRole?.id === r.id;
+            return (
+              <div
+                key={r.id}
+                className="panel"
+                onClick={() => {
+                  setSelectedRole(r);
+                  setLabUserOverrideId('');
+                }}
+                style={{
+                  marginBottom: 0,
+                  padding: '12px 14px',
+                  cursor: 'pointer',
+                  border: isSel ? '2px solid var(--accent)' : '1px solid var(--border)',
+                  background: isSel ? 'var(--accent-bg)' : 'var(--surface)',
+                }}
+              >
+                <div className="between" style={{ marginBottom: 4 }}>
+                  <strong style={{ fontSize: 13.5 }}>{r.name}</strong>
+                  <span className={`tag ${isSel ? 'blue' : ''}`}>{empCount} users</span>
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Code: <code>{r.code}</code></div>
+              </div>
+            );
+          })}
         </div>
 
         {selectedRole && (
@@ -467,9 +483,10 @@ export const AdminModule: React.FC = () => {
                   { key: 'edit_payment', label: 'Edit Payments' },
                   { key: 'delete_payment', label: 'Delete Payments' },
                   { key: 'edit_result', label: 'Edit Results' },
-                  { key: 'verify_result', label: 'Verify Results' },
                   { key: 'approve_report', label: 'Approve & Release Reports' },
                   { key: 'return_result', label: 'Return for Correction' },
+                  { key: 'print_report', label: 'Print & Download Reports' },
+                  { key: 'change_cc', label: 'Change CC on Registration' },
                 ].map((act) => (
                   <label key={act.key} className="row" style={{ gap: 4, cursor: 'pointer' }}>
                     <input
@@ -599,7 +616,7 @@ export const AdminModule: React.FC = () => {
                     setRules(rules.map((x) => (x.id === r.id ? { ...x, enabled: e.target.checked } : x)));
                     showToast('Workflow rule updated');
                   } catch (err: any) {
-                    showToast(err.message || 'Locked by Master Administrator');
+                    showToast(err.message || 'Locked by Administrator');
                   }
                 }}
               />
@@ -1044,7 +1061,7 @@ export const AdminModule: React.FC = () => {
           <div>
             <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0 }}>1. Master Overview — Live Fleet Command Center</h1>
+                <h1 style={{ margin: 0 }}>Platform Overview — Live Fleet Command Center</h1>
                 <div className="sub" style={{ marginBottom: 0 }}>
                   Live fleet telemetry across all client laboratories, critical alerts, OS hardware agents &amp; expiring subscriptions
                 </div>
@@ -1136,7 +1153,7 @@ export const AdminModule: React.FC = () => {
         <div>
         <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <h1 style={{ margin: 0 }}>2. Labs &amp; Logins — Multi-Lab Directory</h1>
+            <h1 style={{ margin: 0 }}>Labs &amp; Logins — Multi-Lab Directory</h1>
             <div className="sub" style={{ marginBottom: 0 }}>
               Search by Lab Code, create client labs, activate/deactivate, and control Role → Employee → Settings
             </div>
@@ -1297,7 +1314,7 @@ export const AdminModule: React.FC = () => {
           const selUser = roleUsers.find((u) => String(u.id) === moduleUserId) || null;
           return (
           <div>
-            <h1>3. Menu Access &amp; Module Flags (Lab → Role → User)</h1>
+            <h1>Menu Access &amp; Roles (Lab → Role → User)</h1>
             <div className="sub">Select Lab, enable/disable modules, create or rename Roles, and grant/remove menus per Employee</div>
             <div className="panel" style={{ marginBottom: 14 }}>
               <div className="grid3" style={{ gap: 12, alignItems: 'flex-end' }}>
@@ -1512,8 +1529,8 @@ export const AdminModule: React.FC = () => {
 
         {activeSub === 'master-overrides' && (
           <div>
-            <h1>4. Lab Settings Override &amp; Lock Engine</h1>
-            <div className="sub">Edit any lab setting remotely and lock fields (is_locked_by_master) so Lab Admins cannot override them</div>
+            <h1>Lab Settings Override &amp; Lock Engine</h1>
+            <div className="sub">Edit any lab setting remotely and lock fields so Lab Admins cannot override them</div>
             <div className="panel" style={{ marginBottom: 14 }}>
               <label style={{ maxWidth: 360 }}>
                 Select Laboratory
@@ -1623,7 +1640,7 @@ export const AdminModule: React.FC = () => {
                       method: 'PUT',
                       body: JSON.stringify(overrideControls),
                     });
-                    showToast('Saved & enforced Master Admin overrides');
+                    showToast('Saved & enforced Administrator overrides');
                   }}
                 >
                   Save All Overrides &amp; Locks
@@ -1714,17 +1731,35 @@ export const AdminModule: React.FC = () => {
           <div>
             <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0 }}>5. Global Test Settings Master Catalog</h1>
+                <h1 style={{ margin: 0 }}>Global Test Settings Master Catalog</h1>
                 <div className="sub" style={{ marginBottom: 0 }}>
-                  Starter tests, parameters &amp; reference ranges — push into any new or existing lab in 1 click
+                  {msdsMaster.length} standardized tests, parameters &amp; reference ranges — sync or push into any lab in 1 click
                 </div>
               </div>
-              <div className="row" style={{ gap: 8 }}>
-                <select value={moduleLabId} onChange={(e) => setModuleLabId(e.target.value)} style={{ minWidth: 220 }}>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  value={msdsSearch}
+                  onChange={(e) => setMsdsSearch(e.target.value)}
+                  placeholder="Search test code, name, category..."
+                  style={{ minWidth: 210 }}
+                />
+                <select value={moduleLabId} onChange={(e) => setModuleLabId(e.target.value)} style={{ minWidth: 200 }}>
                   {labs.map((l) => (
                     <option key={l.id} value={String(l.id)}>{l.code} — {l.name}</option>
                   ))}
                 </select>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const stats = await apiFetch<any>(`/admin/platform/sync-master-catalog?lab_id=1`, { method: 'POST' });
+                    const updated = await apiFetch<any[]>('/admin/platform/msds-master');
+                    setMsdsMaster(updated);
+                    showToast(`Master synced: +${stats.tests_added} tests, +${stats.ranges_added} ranges`);
+                  }}
+                >
+                  Sync Master Dataset
+                </button>
                 <button
                   type="button"
                   className="primary"
@@ -1733,7 +1768,7 @@ export const AdminModule: React.FC = () => {
                     showToast(`Cloned ${res.cloned_tests} starter tests into lab`);
                   }}
                 >
-                  Clone Master to Selected Lab
+                  Clone Master to Lab
                 </button>
               </div>
             </div>
@@ -1741,16 +1776,27 @@ export const AdminModule: React.FC = () => {
               <table>
                 <thead><tr><th>Code</th><th>Test Name</th><th>Category</th><th className="num-col">Base Price</th><th className="num-col">TAT (hrs)</th><th>Status</th></tr></thead>
                 <tbody>
-                  {msdsMaster.map((t) => (
-                    <tr key={t.id}>
-                      <td><code>{t.code}</code></td>
-                      <td><strong>{t.name}</strong></td>
-                      <td>{t.category}</td>
-                      <td className="num-col">Rs {Number(t.price).toLocaleString()}</td>
-                      <td className="num-col">{t.tat_hours}h</td>
-                      <td><span className={`tag ${t.is_active ? 'green' : 'crit'}`}>{t.is_active ? 'Active' : 'Inactive'}</span></td>
-                    </tr>
-                  ))}
+                  {msdsMaster
+                    .filter((t) => {
+                      const q = msdsSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        (t.code || '').toLowerCase().includes(q) ||
+                        (t.name || '').toLowerCase().includes(q) ||
+                        (t.category || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .slice(0, 250)
+                    .map((t) => (
+                      <tr key={t.id}>
+                        <td><code>{t.code}</code></td>
+                        <td><strong>{t.name}</strong></td>
+                        <td>{t.category}</td>
+                        <td className="num-col">Rs {Number(t.price).toLocaleString()}</td>
+                        <td className="num-col">{t.tat_hours}h</td>
+                        <td><span className={`tag ${t.is_active ? 'green' : 'crit'}`}>{t.is_active ? 'Active' : 'Inactive'}</span></td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>
@@ -1761,7 +1807,7 @@ export const AdminModule: React.FC = () => {
           <div>
             <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0 }}>6. Billing, Client Payments &amp; Quotas</h1>
+                <h1 style={{ margin: 0 }}>Billing, Client Payments &amp; Quotas</h1>
                 <div className="sub" style={{ marginBottom: 0 }}>
                   Record client lab payments, extend subscriptions, and enforce Patient, Sample, CC &amp; Staff limits
                 </div>
@@ -1882,7 +1928,7 @@ export const AdminModule: React.FC = () => {
           <div>
             <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h1 style={{ margin: 0 }}>7. Hardware &amp; OS Agents (Windows / macOS / Linux)</h1>
+                <h1 style={{ margin: 0 }}>Hardware &amp; OS Agents (Windows / macOS / Linux)</h1>
                 <div className="sub" style={{ marginBottom: 0 }}>
                   Monitor connected local print &amp; HL7/ASTM analyzer bridges across Windows (.exe), macOS (.dmg), and Linux (.AppImage)
                 </div>
@@ -1936,7 +1982,7 @@ export const AdminModule: React.FC = () => {
 
         {activeSub === 'master-support' && (
           <div>
-            <h1>8. Support, Impersonation &amp; Cross-Lab Audit</h1>
+            <h1>Support, Impersonation &amp; Cross-Lab Audit</h1>
             <div className="sub">Impersonate any lab UI live (audited), export lab snapshots, and review cross-lab audit events</div>
             <div className="panel" style={{ marginBottom: 14 }}>
               <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -3018,6 +3064,48 @@ export const AdminModule: React.FC = () => {
           </button>
         </div>
 
+        {/* 2 Unified Test Settings Navigation Cards */}
+        <div className="grid2" style={{ gap: 14, marginBottom: 16 }}>
+          <div
+            className="panel"
+            style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid var(--accent)' }}
+            onClick={() => navigate('msds', 'tests')}
+          >
+            <div className="between" style={{ marginBottom: 6 }}>
+              <strong style={{ fontSize: 15 }}>1. Test Catalog, Parameter Interpretations &amp; Notes</strong>
+              <span className="tag blue">Open →</span>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+              Edit tests, parameter-wise interpretations, multiple selectable notes, test-end interpretations, TAT &amp; rates.
+            </div>
+          </div>
+          <div
+            className="panel"
+            style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid var(--accent)' }}
+            onClick={() => navigate('msds', 'parameters')}
+          >
+            <div className="between" style={{ marginBottom: 6 }}>
+              <strong style={{ fontSize: 15 }}>2. Parameters &amp; Normal Values Matrix</strong>
+              <span className="tag blue">Open →</span>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+              Configure parameters, formulas, units, age/sex reference ranges &amp; critical H/L limits.
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="small"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate('msds', 'normal-values');
+                }}
+              >
+                Open Normal Values Matrix
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div className="grid3" style={{ gap: 14, marginBottom: 14 }}>
           <div className="panel" style={{ marginBottom: 0 }}>
             <h3 style={{ marginTop: 0 }}>1. Result Entry &amp; Validation</h3>
@@ -3152,12 +3240,9 @@ export const AdminModule: React.FC = () => {
         </div>
 
         <div className="panel">
-          <h3 style={{ marginTop: 0 }}>4. Quick Access to Test Catalog, Parameters &amp; Stock Mapping</h3>
+          <h3 style={{ marginTop: 0 }}>4. Test-Wise Stock Consumption Link</h3>
           <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" onClick={() => navigate('msds', 'catalog')}>Manage Test Catalog</button>
-            <button type="button" onClick={() => navigate('msds', 'parameters')}>Parameters &amp; Age/Sex Ranges</button>
-            <button type="button" onClick={() => navigate('msds', 'interpretations')}>Clinical Interpretations</button>
-            <button type="button" onClick={() => navigate('stock', 'test-wise')}>Test-Wise Stock Consumption</button>
+            <button type="button" onClick={() => navigate('stock', 'test-wise')}>Open Test-Wise Stock Consumption Mapping →</button>
           </div>
         </div>
       </div>
@@ -3179,6 +3264,33 @@ export const AdminModule: React.FC = () => {
       <div>
         <h1>Main Collection Center Settings</h1>
         <div className="sub">Configure laboratory name, currency, dashboard cards &amp; WhatsApp message templates</div>
+        <div className="panel">
+          <h3>Appearance &amp; Theme Variant (Saved Per User)</h3>
+          <div className="sub" style={{ marginBottom: 10 }}>
+            Default is Liquid Glass Blue. Choice applies instantly across all screens without reload.
+          </div>
+          <div className="seg" style={{ flexWrap: 'wrap' }}>
+            {([
+              { id: 'liquid-glass-blue', label: 'Liquid Glass Blue (Default)' },
+              { id: 'professional', label: 'Professional' },
+              { id: 'liquid-glass-light', label: 'Liquid Glass Light' },
+              { id: 'liquid-glass-dark', label: 'Liquid Glass Dark' },
+            ] as const).map((tv) => (
+              <button
+                key={tv.id}
+                type="button"
+                className={theme === tv.id ? 'active' : ''}
+                onClick={() => {
+                  setTheme(tv.id as ThemeVariant);
+                  showToast(`Theme switched to ${tv.label}`);
+                }}
+              >
+                {tv.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="panel">
           <h3>Laboratory Profile &amp; Currency</h3>
           <div className="grid3">
@@ -3346,158 +3458,348 @@ export const AdminModule: React.FC = () => {
     );
   }
 
-  // Default: Centers & Logins
+  // Default: Centers, Employees & CC Logins
   return (
     <div>
-      <h1>Collection Centers &amp; Logins</h1>
-      <div className="sub">Unified locations with exclusive collection-center logins</div>
-      <div className="panel">
-        <h2>Locations & CC Security Deposit ({locations.length})</h2>
-        <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
-          If a Collection Center's payable exceeds its Security Amount, the center is automatically disabled. Leave Security blank for unlimited.
+      <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+        <div>
+          <h1 style={{ margin: 0 }}>Collection Centers, Employees &amp; CC Logins</h1>
+          <div className="sub" style={{ marginBottom: 0 }}>Manage CCs, assign employees to CCs, create CC/employee logins &amp; control access</div>
         </div>
-        <table>
-          <thead><tr><th>Code</th><th>Center Name</th><th>Payment Type</th><th className="num-col">Payable</th><th className="num-col">Security (Blank = Unlimited)</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody>
-            {locations.map((l) => (
-              <tr key={l.id}>
-                <td><strong>{l.code}</strong></td>
-                <td>{l.name}</td>
-                <td>
-                  <select
-                    value={l.payment_type}
+        <div className="row" style={{ gap: 8 }}>
+          <button type="button" onClick={() => navigate('admin', 'users')}>
+            Roles &amp; Permissions Matrix →
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              const ccRole = rolesData.roles.find((r: any) => r.code === 'cc_admin') || rolesData.roles.find((r: any) => r.code === 'cc_reception') || rolesData.roles[0];
+              if (ccRole) setURoleId(String(ccRole.id));
+              setLockedUserCC(null);
+              setULocId(locations[0]?.id ? String(locations[0].id) : '');
+              setShowNewUser(true);
+            }}
+          >
+            + Add Employee / CC Login
+          </button>
+        </div>
+      </div>
+
+      {/* Collection Centers Card Grid */}
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+          <h2 style={{ margin: 0 }}>Collection Centers &amp; Security Limits ({locations.length})</h2>
+          <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+            Leave Security blank for unlimited. Payable exceeding Security auto-disables the CC.
+          </span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 12 }}>
+          {locations.map((l) => {
+            const staffCount = users.filter((u) => u.location_id === l.id).length;
+            return (
+              <div
+                key={l.id}
+                style={{
+                  border: '1px solid var(--border2)',
+                  borderRadius: 10,
+                  padding: 14,
+                  background: 'var(--surface2)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div className="between">
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14.5 }}>{l.name}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Code: <code>{l.code}</code> · {staffCount} assigned login(s)</div>
+                  </div>
+                  <span className={`tag ${l.is_active ? 'green' : 'crit'}`}>{l.is_active ? 'Active' : 'Disabled'}</span>
+                </div>
+                <div className="grid2" style={{ gap: 8, fontSize: 12 }}>
+                  <div>
+                    <span style={{ color: 'var(--muted)', display: 'block', fontSize: 11 }}>Payable</span>
+                    <strong>{formatMoney(l.outstanding ?? 0)}</strong>
+                  </div>
+                  <div>
+                    <span style={{ color: 'var(--muted)', display: 'block', fontSize: 11 }}>Security Limit</span>
+                    <strong>{l.security_amount !== null && l.security_amount !== undefined ? formatMoney(l.security_amount) : 'Unlimited'}</strong>
+                  </div>
+                </div>
+                <select
+                  value={l.payment_type}
+                  onChange={async (e) => {
+                    await apiFetch(`/admin/locations/${l.id}`, {
+                      method: 'PATCH',
+                      body: JSON.stringify({ payment_type: e.target.value, security_amount: l.security_amount, is_active: l.is_active }),
+                    });
+                    showToast(`Payment type updated for ${l.name}`);
+                    loadCentersAndUsers();
+                  }}
+                  style={{ minHeight: 30, fontSize: 12, width: '100%' }}
+                >
+                  <option>Main Lab</option>
+                  <option>Lab Owned (With Bill)</option>
+                  <option>Lab Owned (Without Bill)</option>
+                  <option>Cash</option>
+                  <option>Credit</option>
+                </select>
+                <label className="row" style={{ gap: 6, fontSize: 12, cursor: 'pointer', margin: 0 }}>
+                  <input
+                    type="checkbox"
+                    disabled={user?.role_code !== 'super' || Boolean(user?.location_id)}
+                    checked={Boolean(l.allow_cc_change)}
                     onChange={async (e) => {
                       await apiFetch(`/admin/locations/${l.id}`, {
                         method: 'PATCH',
-                        body: JSON.stringify({ payment_type: e.target.value, security_amount: l.security_amount, is_active: l.is_active }),
+                        body: JSON.stringify({ allow_cc_change: e.target.checked }),
                       });
-                      showToast(`Payment type updated for ${l.name}`);
+                      showToast(`CC Change at Registration ${e.target.checked ? 'enabled' : 'locked'} for ${l.name}`);
                       loadCentersAndUsers();
                     }}
-                    style={{ minHeight: 30, fontSize: 12 }}
+                  />
+                  <span>Allow CC Change at Registration (CC-wise)</span>
+                </label>
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="small primary"
+                    onClick={() => {
+                      const ccRole = rolesData.roles.find((r: any) => r.code === 'cc_admin') || rolesData.roles.find((r: any) => r.code === 'cc_reception') || rolesData.roles[0];
+                      if (ccRole) setURoleId(String(ccRole.id));
+                      setLockedUserCC({ id: l.id, name: l.name });
+                      setULocId(String(l.id));
+                      setShowNewUser(true);
+                    }}
                   >
-                    <option>Main Lab</option>
-                    <option>Lab Owned (With Bill)</option>
-                    <option>Lab Owned (Without Bill)</option>
-                    <option>Cash</option>
-                    <option>Credit</option>
-                  </select>
-                </td>
-                <td className="num-col">{l.outstanding ?? 0}</td>
-                <td className="num-col">{l.security_amount !== null && l.security_amount !== undefined ? l.security_amount : 'Unlimited'}</td>
-                <td><span className={`tag ${l.is_active ? 'green' : 'crit'}`}>{l.is_active ? 'Active' : 'Disabled'}</span></td>
-                <td>
-                  <div className="row">
-                    {!l.is_main && (
-                      <button
-                        type="button"
-                        className="small"
-                        onClick={() =>
-                          setSecurityModal({
-                            id: l.id,
-                            name: l.name,
-                            amount: l.security_amount !== null && l.security_amount !== undefined ? String(l.security_amount) : '',
-                          })
-                        }
-                      >
-                        Set Security
-                      </button>
-                    )}
-                    {!l.is_main && (
-                      <button
-                        type="button"
-                        className={`small ${l.is_active ? 'danger' : 'primary'}`}
-                        onClick={async () => {
-                          await apiFetch(`/admin/locations/${l.id}`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({ security_amount: l.security_amount, is_active: !l.is_active }),
-                          });
-                          showToast(`${l.name} ${l.is_active ? 'disabled' : 'activated'}`);
-                          loadCentersAndUsers();
-                        }}
-                      >
-                        {l.is_active ? 'Disable' : 'Activate'}
-                      </button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="panel">
-        <div className="between" style={{ marginBottom: 10 }}>
-          <h2 style={{ margin: 0 }}>Assigned Logins & User-wise Security ({users.length})</h2>
-          <button type="button" className="small primary" onClick={() => setShowNewUser(true)}>
-            + New User / Center Login
-          </button>
-        </div>
-        <table>
-          <thead><tr><th>Username</th><th>Full Name</th><th>Role</th><th>CC Scope</th><th>Status</th><th>Last Login</th><th>Security Controls</th></tr></thead>
-          <tbody>
-            {users.map((u) => (
-              <tr key={u.id}>
-                <td><code>{u.username}</code></td>
-                <td><strong>{u.full_name}</strong></td>
-                <td>{u.role_name}</td>
-                <td><span className="tag blue">{u.location_name}</span></td>
-                <td><span className={`tag ${u.is_active ? 'green' : 'crit'}`}>{u.is_active ? 'Active' : 'Inactive'}</span></td>
-                <td>{formatDateTime(u.last_login_at)}</td>
-                <td>
-                  <div className="row">
+                    + Create CC Login
+                  </button>
+                  {!l.is_main && (
                     <button
                       type="button"
                       className="small"
-                      onClick={() => setResetPassModal({ id: u.id, username: u.username, password: '' })}
+                      onClick={() =>
+                        setSecurityModal({
+                          id: l.id,
+                          name: l.name,
+                          amount: l.security_amount !== null && l.security_amount !== undefined ? String(l.security_amount) : '',
+                        })
+                      }
                     >
-                      Reset Password
+                      Set Security
                     </button>
+                  )}
+                  {!l.is_main && (
                     <button
                       type="button"
-                      className={`small ${u.is_active ? 'danger' : 'primary'}`}
+                      className={`small ${l.is_active ? 'danger' : 'primary'}`}
                       onClick={async () => {
-                        try {
-                          await apiFetch(`/admin/users/${u.id}/toggle-active`, { method: 'POST' });
-                          showToast(`Updated ${u.username} status`);
-                          loadCentersAndUsers();
-                        } catch (err: any) {
-                          showToast(err.message);
-                        }
+                        await apiFetch(`/admin/locations/${l.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ security_amount: l.security_amount, is_active: !l.is_active }),
+                        });
+                        showToast(`${l.name} ${l.is_active ? 'disabled' : 'activated'}`);
+                        loadCentersAndUsers();
                       }}
                     >
-                      {u.is_active ? 'Deactivate' : 'Activate'}
+                      {l.is_active ? 'Disable' : 'Activate'}
                     </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
-      {showNewUser && (
+      {/* Employees & CC Logins Cards Grid */}
+      <div className="panel">
+        <div className="between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h2 style={{ margin: 0 }}>Employees, Work CC Assignment &amp; Access ({users.length})</h2>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Assign each employee to a Collection Center and control their Role or custom menu access</div>
+          </div>
+          <button
+            type="button"
+            className="small primary"
+            onClick={() => {
+              const ccRole = rolesData.roles.find((r: any) => r.code === 'cc_reception') || rolesData.roles.find((r: any) => r.code === 'cc_admin') || rolesData.roles[0];
+              if (ccRole) setURoleId(String(ccRole.id));
+              setLockedUserCC(null);
+              setULocId(locations[0]?.id ? String(locations[0].id) : '');
+              setShowNewUser(true);
+            }}
+          >
+            + Add Employee &amp; Assign CC
+          </button>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 12 }}>
+          {users.map((u) => (
+            <div
+              key={u.id}
+              style={{
+                border: '1px solid var(--border2)',
+                borderRadius: 10,
+                padding: 14,
+                background: 'var(--surface2)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div className="between">
+                <div className="row" style={{ gap: 10 }}>
+                  <div
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: '50%',
+                      background: 'var(--accent)',
+                      color: '#fff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 700,
+                      fontSize: 13,
+                    }}
+                  >
+                    {(u.full_name || u.username || 'U').slice(0, 2).toUpperCase()}
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>{u.full_name}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}><code>@{u.username}</code> · {formatDateTime(u.last_login_at)}</div>
+                  </div>
+                </div>
+                <span className={`tag ${u.is_active ? 'green' : 'crit'}`}>{u.is_active ? 'Active' : 'Inactive'}</span>
+              </div>
+
+              <div className="grid2" style={{ gap: 8 }}>
+                <div>
+                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>Role</label>
+                  <select
+                    value={String(u.role_id || '')}
+                    onChange={async (e) => {
+                      await apiFetch(`/admin/users/${u.id}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ role_id: Number(e.target.value) }),
+                      });
+                      showToast(`Updated role for ${u.full_name}`);
+                      loadCentersAndUsers();
+                    }}
+                    style={{ width: '100%', minHeight: 30, fontSize: 12 }}
+                  >
+                    {rolesData.roles.map((r: any) => (
+                      <option key={r.id} value={String(r.id)}>{r.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, color: 'var(--muted)' }}>Assigned Work CC</label>
+                  <select
+                    disabled={user?.role_code !== 'super' || Boolean(user?.location_id)}
+                    value={u.location_id ? String(u.location_id) : '0'}
+                    onChange={async (e) => {
+                      await apiFetch(`/admin/users/${u.id}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ location_id: Number(e.target.value) }),
+                      });
+                      showToast(`Assigned ${u.full_name} to new CC`);
+                      loadCentersAndUsers();
+                    }}
+                    style={{ width: '100%', minHeight: 30, fontSize: 12 }}
+                  >
+                    <option value="0">All Centers (Lab-Wide)</option>
+                    {locations.map((l) => (
+                      <option key={l.id} value={String(l.id)}>{l.name} ({l.code})</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => {
+                    const roleObj = rolesData.roles.find((r: any) => r.id === u.role_id);
+                    if (roleObj) setSelectedRole(roleObj);
+                    setLabUserOverrideId(String(u.id));
+                    navigate('admin', 'users');
+                  }}
+                >
+                  Control Access
+                </button>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => setResetPassModal({ id: u.id, username: u.username, password: '' })}
+                >
+                  Reset Password
+                </button>
+                <button
+                  type="button"
+                  className={`small ${u.is_active ? 'danger' : 'primary'}`}
+                  onClick={async () => {
+                    try {
+                      await apiFetch(`/admin/users/${u.id}/toggle-active`, { method: 'POST' });
+                      showToast(`Updated ${u.username} status`);
+                      loadCentersAndUsers();
+                    } catch (err: any) {
+                      showToast(err.message);
+                    }
+                  }}
+                >
+                  {u.is_active ? 'Deactivate' : 'Activate'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {showNewUser && (() => {
+        const effectiveLockedCC = lockedUserCC || (user?.location_id ? { id: user.location_id, name: user.location_name || 'Assigned CC' } : null);
+        const assignableRoles = effectiveLockedCC
+          ? rolesData.roles.filter((r: any) => r.code !== 'super' && r.code !== 'tadmin')
+          : rolesData.roles;
+        const resolvedLocId = effectiveLockedCC ? String(effectiveLockedCC.id) : uLocId;
+        return (
         <div className="modal-backdrop">
           <div className="modal-card" style={{ maxWidth: 480 }}>
-            <h2>Create User / Collection Center Login</h2>
+            <h2 style={{ marginTop: 0 }}>
+              {effectiveLockedCC ? `Create Login — ${effectiveLockedCC.name}` : 'Create User / Collection Center Login'}
+            </h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <input placeholder="Username (e.g. modeltown)" value={uName} onChange={(e) => setUName(e.target.value)} />
               <input placeholder="Full Name (e.g. Model Town Desk)" value={uFull} onChange={(e) => setUFull(e.target.value)} />
               <input type="password" placeholder="Password" value={uPass} onChange={(e) => setUPass(e.target.value)} />
-              <select value={uRoleId} onChange={(e) => setURoleId(e.target.value)}>
-                {rolesData.roles.map((r: any) => (
-                  <option key={r.id} value={r.id}>{r.name}</option>
-                ))}
-              </select>
-              <select value={uLocId} onChange={(e) => setULocId(e.target.value)}>
-                <option value="">All Collection Centers (Super Admin only)</option>
-                {locations.map((l) => (
-                  <option key={l.id} value={l.id}>{l.name}</option>
-                ))}
-              </select>
+              <label style={{ fontSize: 12, color: 'var(--muted)' }}>
+                Role
+                <select value={uRoleId} onChange={(e) => setURoleId(e.target.value)} style={{ width: '100%', marginTop: 4 }}>
+                  {assignableRoles.map((r: any) => (
+                    <option key={r.id} value={r.id}>{r.name}</option>
+                  ))}
+                </select>
+              </label>
+              {effectiveLockedCC ? (
+                <div style={{ padding: '8px 12px', borderRadius: 6, background: 'var(--accent-bg)', border: '1px solid var(--border2)', fontSize: 13 }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 2 }}>Collection Center (Fixed)</div>
+                  <strong style={{ color: 'var(--accent)' }}>{effectiveLockedCC.name}</strong>
+                </div>
+              ) : (
+                <label style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  Collection Center
+                  <select value={uLocId} onChange={(e) => setULocId(e.target.value)} style={{ width: '100%', marginTop: 4 }}>
+                    <option value="">All Collection Centers (Super Admin only)</option>
+                    {locations.map((l) => (
+                      <option key={l.id} value={l.id}>{l.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <div className="row" style={{ justifyContent: 'flex-end' }}>
-                <button type="button" onClick={() => setShowNewUser(false)}>Cancel</button>
+                <button type="button" onClick={() => { setShowNewUser(false); setLockedUserCC(null); }}>Cancel</button>
                 <button
                   type="button"
                   className="primary"
@@ -3513,11 +3815,12 @@ export const AdminModule: React.FC = () => {
                           username: uName,
                           password: uPass,
                           full_name: uFull,
-                          role_id: Number(uRoleId),
-                          location_id: uLocId ? Number(uLocId) : null,
+                          role_id: Number(uRoleId || assignableRoles[0]?.id),
+                          location_id: resolvedLocId ? Number(resolvedLocId) : null,
                         }),
                       });
                       setShowNewUser(false);
+                      setLockedUserCC(null);
                       setUName('');
                       setUFull('');
                       setUPass('');
@@ -3534,7 +3837,8 @@ export const AdminModule: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {securityModal && (
         <div className="modal-backdrop">

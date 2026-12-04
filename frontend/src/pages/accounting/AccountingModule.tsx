@@ -1070,6 +1070,63 @@ export const AccountingModule: React.FC = () => {
               </button>
             </div>
           </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12, marginBottom: 14 }}>
+            {ccBills.map((b) => (
+              <div
+                key={`card-${b.location_id}`}
+                style={{
+                  border: '1px solid var(--border2)',
+                  borderRadius: 10,
+                  padding: 12,
+                  background: 'var(--surface2)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div className="between">
+                  <strong style={{ fontSize: 13.5 }}>{b.name}</strong>
+                  <span className="tag blue">{b.code}</span>
+                </div>
+                <div className="grid3" style={{ gap: 6, fontSize: 12 }}>
+                  <div><span style={{ color: 'var(--muted)', display: 'block', fontSize: 10.5 }}>Invoices</span><strong>{b.invoice_count}</strong></div>
+                  <div><span style={{ color: 'var(--muted)', display: 'block', fontSize: 10.5 }}>Collected</span><strong>{formatMoney(b.collected)}</strong></div>
+                  <div><span style={{ color: 'var(--muted)', display: 'block', fontSize: 10.5 }}>Due</span><strong style={{ color: b.balance_due > 0 ? 'var(--red)' : 'var(--accent)' }}>{formatMoney(b.balance_due)}</strong></div>
+                </div>
+                <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="small primary"
+                    style={{ flex: 1, justifyContent: 'center' }}
+                    onClick={() => setPayCCModal({ location_id: b.location_id, name: b.name, balance_due: b.balance_due || 0, amount: String(Math.max(0, b.balance_due || 0)) })}
+                  >
+                    Pay CC Bill
+                  </button>
+                  <button
+                    type="button"
+                    className="small"
+                    style={{ flex: 1, justifyContent: 'center' }}
+                    onClick={() => {
+                      const today = new Date().toISOString().slice(0, 10);
+                      setBillGenModal({
+                        mode: 'cc',
+                        targetId: String(b.location_id),
+                        locationId: String(b.location_id),
+                        dateFrom: today,
+                        dateTo: today,
+                        dueDate: '',
+                        extraDisc: '0',
+                        orientation: 'vertical',
+                        data: null,
+                      });
+                    }}
+                  >
+                    Generate Bill
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
           <table>
             <thead>
               <tr>
@@ -1795,6 +1852,66 @@ export const AccountingModule: React.FC = () => {
               Generate / Print Doctor Bill
             </button>
           </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12, marginBottom: 14 }}>
+          {docProfit.map((d) => (
+            <div
+              key={`doc-card-${d.doctor_id}`}
+              className="panel"
+              style={{
+                marginBottom: 0,
+                padding: 14,
+                border: '1px solid var(--border2)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div className="between">
+                <div>
+                  <strong style={{ fontSize: 14 }}>{d.name}</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{d.specialization || 'Consultant'}</div>
+                </div>
+                <span className="tag blue">{d.share_pct}% Share</span>
+              </div>
+              <div className="grid3" style={{ gap: 6, fontSize: 12 }}>
+                <div><span style={{ color: 'var(--muted)', display: 'block', fontSize: 10.5 }}>Profit</span><strong>{formatMoney(d.total_profit)}</strong></div>
+                <div><span style={{ color: 'var(--muted)', display: 'block', fontSize: 10.5 }}>Paid</span><strong>{formatMoney(d.paid_amount)}</strong></div>
+                <div><span style={{ color: 'var(--muted)', display: 'block', fontSize: 10.5 }}>Pending</span><strong style={{ color: d.remaining > 0 ? 'var(--red)' : 'var(--accent)' }}>{formatMoney(d.remaining)}</strong></div>
+              </div>
+              <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="small primary"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={() => setPayDocModal({ doctor_id: d.doctor_id, name: d.name, remaining: d.remaining || 0, amount: String(d.remaining || 0) })}
+                >
+                  Pay Bill
+                </button>
+                <button
+                  type="button"
+                  className="small"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  onClick={() => {
+                    const today = new Date().toISOString().slice(0, 10);
+                    setBillGenModal({
+                      mode: 'doctor',
+                      targetId: String(d.doctor_id),
+                      locationId: acctLocations[0]?.id ? String(acctLocations[0].id) : '',
+                      dateFrom: today,
+                      dateTo: today,
+                      dueDate: '',
+                      extraDisc: '0',
+                      orientation: 'vertical',
+                      data: null,
+                    });
+                  }}
+                >
+                  Generate Bill
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
         <div className="panel">
           <table>

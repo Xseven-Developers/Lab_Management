@@ -18,6 +18,10 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
     const token = localStorage.getItem('lab_token');
     if (token && !user) {
       loadMe().catch(() => {

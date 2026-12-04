@@ -36,7 +36,7 @@ MENU_CATALOG: List[Dict] = [
         "label": "Test Results",
         "submenus": [
             {"key": "entry", "label": "Result Entry"},
-            {"key": "critical", "label": "Critical Values"},
+            {"key": "critical", "label": "Notification Center"},
             {"key": "patient-reports", "label": "Patient Reports"},
         ],
     },
@@ -101,8 +101,8 @@ MENU_CATALOG: List[Dict] = [
         "menu": "admin",
         "label": "Admin",
         "submenus": [
-            {"key": "centers", "label": "Collection Centers & Logins"},
-            {"key": "users", "label": "Users & Roles"},
+            {"key": "centers", "label": "Collection Centers"},
+            {"key": "users", "label": "Roles & Permissions"},
             {"key": "workflow", "label": "Workflow Rules"},
             {"key": "numbering", "label": "Numbering"},
             {"key": "print", "label": "Print Settings"},
@@ -110,7 +110,7 @@ MENU_CATALOG: List[Dict] = [
             {"key": "test-settings", "label": "Test Settings"},
             {"key": "workspace", "label": "Workspace Settings"},
             {"key": "audit", "label": "Audit Log"},
-            {"key": "tadmin", "label": "Technical Admin"},
+            {"key": "tadmin", "label": "Administrator"},
         ],
     },
 ]
@@ -187,8 +187,10 @@ def get_user_permissions(db: Session, user: User) -> Dict[str, List[str]]:
 
 
 def get_user_actions(db: Session, user: User) -> Dict[str, bool]:
+    from app.db.models import LabSetting
+
     role_code = user.role.code if user.role else ""
-    if role_code in ("tadmin", "super"):
+    if role_code in ("tadmin", "super") and user.location_id is None:
         return {
             "add_payment": True,
             "edit_payment": True,
@@ -198,6 +200,8 @@ def get_user_actions(db: Session, user: User) -> Dict[str, bool]:
             "approve_report": True,
             "return_result": True,
             "export_excel": True,
+            "print_report": True,
+            "change_cc": True,
         }
     rows = (
         db.query(RolePermission)
@@ -209,15 +213,35 @@ def get_user_actions(db: Session, user: User) -> Dict[str, bool]:
         .all()
     )
     actions = {r.action: True for r in rows}
+
+    # Check CC-wise "Allow CC Change" setting for user's assigned Collection Center
+    cc_allow_change = False
+    if user.location_id is not None:
+        cc_set = (
+            db.query(LabSetting)
+            .filter(
+                LabSetting.lab_id == user.lab_id,
+                LabSetting.setting_key == f"cc_allow_change_{user.location_id}",
+            )
+            .first()
+        )
+        cc_allow_change = bool(cc_set and cc_set.setting_value == "1")
+
+    perms = get_user_permissions(db, user)
+    has_patient_new = "new" in perms.get("patient", [])
+    is_super = role_code == "super"
+
     return {
-        "add_payment": actions.get("add_payment", role_code in ("cashier", "accountant")),
-        "edit_payment": actions.get("edit_payment", False),
-        "delete_payment": actions.get("delete_payment", False),
-        "edit_result": actions.get("edit_result", role_code in ("tech", "patho")),
-        "verify_result": actions.get("verify_result", role_code in ("tech", "patho")),
-        "approve_report": actions.get("approve_report", role_code == "patho"),
-        "return_result": actions.get("return_result", role_code in ("tech", "patho")),
-        "export_excel": actions.get("export_excel", True),
+        "add_payment": is_super or actions.get("add_payment", role_code in ("cashier", "accountant", "cc_admin", "cc_reception")),
+        "edit_payment": is_super or actions.get("edit_payment", False),
+        "delete_payment": is_super or actions.get("delete_payment", False),
+        "edit_result": is_super or actions.get("edit_result", role_code in ("tech", "patho", "cc_admin")),
+        "verify_result": is_super or actions.get("verify_result", role_code in ("tech", "patho", "cc_admin")),
+        "approve_report": is_super or actions.get("approve_report", role_code in ("patho", "report_approver", "cc_admin")),
+        "return_result": is_super or actions.get("return_result", role_code in ("tech", "patho", "report_approver")),
+        "export_excel": is_super or actions.get("export_excel", role_code not in ("report_viewer",)),
+        "print_report": is_super or actions.get("print_report", role_code not in ("report_viewer",)),
+        "change_cc": bool(actions.get("change_cc", False) or (cc_allow_change and has_patient_new)),
     }
 
 

@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Search, Bell, Sun, Moon, LayoutGrid, PanelLeft, LogOut,
+  Search, Bell, Palette, LayoutGrid, PanelLeft, LogOut,
   ChevronDown, ChevronRight, Menu, ArrowLeft
 } from 'lucide-react';
-import { useAppStore, getEffectivePermissions } from '../../store/useAppStore';
+import { useAppStore, getEffectivePermissions, ThemeVariant } from '../../store/useAppStore';
 import { apiFetch } from '../../api/client';
 
 interface Props {
@@ -11,19 +11,19 @@ interface Props {
 }
 
 const MASTER_ADMIN_MENUS = [
-  { sub: 'master-overview', label: '1. Master Overview' },
-  { sub: 'master-labs', label: '2. Labs & Logins' },
-  { sub: 'master-modules', label: '3. Menu & Module Flags' },
-  { sub: 'master-overrides', label: '4. Lab Settings Override' },
-  { sub: 'master-msds', label: '5. Global Test Settings Master' },
-  { sub: 'master-quotas', label: '6. Billing & Quotas' },
-  { sub: 'master-agents', label: '7. Hardware & OS Agents' },
-  { sub: 'master-support', label: '8. Support & Audit' },
+  { sub: 'master-overview', label: 'Overview' },
+  { sub: 'master-labs', label: 'Labs & Logins' },
+  { sub: 'master-modules', label: 'Menu & Roles' },
+  { sub: 'master-overrides', label: 'Lab Overrides' },
+  { sub: 'master-msds', label: 'Test Master' },
+  { sub: 'master-quotas', label: 'Billing & Quotas' },
+  { sub: 'master-agents', label: 'OS Agents' },
+  { sub: 'master-support', label: 'Support & Audit' },
 ];
 
 export const AppShell: React.FC<Props> = ({ children }) => {
   const {
-    user, viewMode, setViewMode, theme, toggleTheme,
+    user, viewMode, setViewMode, theme, setTheme,
     activeMenu, activeSub, navHistory, navigate, goBack, previewRole, setPreviewRole,
     setSelectedRegistrationId, selectedLocationId, setSelectedLocationId, exitImpersonation, logout, toast
   } = useAppStore();
@@ -34,12 +34,22 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth > 960);
   const [isMobile, setIsMobile] = useState<boolean>(() => window.innerWidth <= 960);
   const [locations, setLocations] = useState<any[]>([]);
+  const [notifData, setNotifData] = useState<{ counts: any; items: any[] }>({ counts: {}, items: [] });
+  const [showNotifs, setShowNotifs] = useState(false);
+  const [notifCat, setNotifCat] = useState<string>('all');
 
   useEffect(() => {
     if (user?.role_code === 'super') {
       apiFetch<any[]>('/admin/locations').then(setLocations).catch(() => {});
     }
   }, [user?.id, user?.role_code]);
+
+  useEffect(() => {
+    if (!user || user.role_code === 'tadmin') return;
+    apiFetch<{ counts: any; items: any[] }>('/dashboard/notifications')
+      .then(setNotifData)
+      .catch(() => {});
+  }, [user?.id, activeMenu, activeSub]);
 
   useEffect(() => {
     const onResize = () => {
@@ -85,17 +95,7 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const effectivePerms = getEffectivePermissions(user, previewRole);
   const hasAdminMenu = (effectivePerms['admin'] || []).length > 0;
   const visibleMenus = user.menu_catalog
-    .filter((m) => (effectivePerms[m.menu] || []).length > 0 && !(hasAdminMenu && m.menu === 'msds'))
-    .map((m) => {
-      if (m.menu === 'admin' && (effectivePerms['msds'] || []).length > 0) {
-        const msdsCat = user.menu_catalog.find((x) => x.menu === 'msds');
-        const msdsSubs = (msdsCat?.submenus || [])
-          .filter((s) => (effectivePerms['msds'] || []).includes(s.key))
-          .map((s) => ({ ...s, key: `msds:${s.key}`, label: `Test Settings: ${s.label}` }));
-        return { ...m, submenus: [...m.submenus, ...msdsSubs] };
-      }
-      return m;
-    });
+    .filter((m) => (effectivePerms[m.menu] || []).length > 0 && !(hasAdminMenu && m.menu === 'msds'));
 
   const activeMenuObj = user.menu_catalog.find((m) => m.menu === activeMenu);
   const activeSubObj = activeMenuObj?.submenus.find((s) => s.key === activeSub);
@@ -238,17 +238,140 @@ export const AppShell: React.FC<Props> = ({ children }) => {
               <PanelLeft size={14} /> Sidebar
             </button>
           </div>
-          <button type="button" className="small" onClick={toggleTheme} title="Toggle Theme">
-            {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-          </button>
-          <button
-            type="button"
-            className="small"
-            onClick={() => navigate('results', 'critical')}
-            title="Critical Alerts"
-          >
-            <Bell size={15} />
-          </button>
+          <label className="row" style={{ gap: 4, margin: 0 }} title="Switch Application Theme">
+            <Palette size={14} style={{ color: 'var(--accent)' }} />
+            <select
+              aria-label="Theme Variant"
+              value={theme}
+              onChange={(e) => setTheme(e.target.value as ThemeVariant)}
+              style={{ minHeight: 32, fontSize: 12, padding: '2px 8px' }}
+            >
+              <option value="liquid-glass-blue">Liquid Glass Blue</option>
+              <option value="professional">Professional</option>
+              <option value="liquid-glass-light">Liquid Glass Light</option>
+              <option value="liquid-glass-dark">Liquid Glass Dark</option>
+            </select>
+          </label>
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="small"
+              onClick={() => setShowNotifs((prev) => !prev)}
+              title="Notification Center"
+              style={{ position: 'relative', paddingRight: (notifData.counts?.unread || notifData.counts?.total || 0) > 0 ? 10 : undefined }}
+            >
+              <Bell size={15} />
+              {(notifData.counts?.unread || notifData.counts?.total || 0) > 0 && (
+                <span
+                  style={{
+                    background: notifData.counts?.critical > 0 ? '#dc2626' : '#1d4ed8',
+                    color: '#fff',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    lineHeight: '16px',
+                    minWidth: 16,
+                    height: 16,
+                    padding: '0 4px',
+                    borderRadius: 999,
+                    textAlign: 'center',
+                  }}
+                >
+                  {notifData.counts?.unread || notifData.counts?.total}
+                </span>
+              )}
+            </button>
+            {showNotifs && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  right: 0,
+                  width: 370,
+                  maxWidth: '92vw',
+                  maxHeight: 460,
+                  overflowY: 'auto',
+                  background: 'color-mix(in srgb, var(--surface-solid) 94%, transparent)',
+                  backdropFilter: 'blur(18px)',
+                  WebkitBackdropFilter: 'blur(18px)',
+                  border: '1px solid var(--glass-border)',
+                  borderRadius: 12,
+                  boxShadow: '0 18px 44px rgba(15, 23, 42, 0.22)',
+                  padding: 12,
+                  zIndex: 120,
+                }}
+              >
+                <div className="between" style={{ marginBottom: 8 }}>
+                  <strong style={{ fontSize: 13.5 }}>Notification Center ({notifData.counts?.total || 0})</strong>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="small primary"
+                      onClick={() => {
+                        setShowNotifs(false);
+                        navigate('results', 'critical');
+                      }}
+                    >
+                      Open Center
+                    </button>
+                    <button type="button" className="small" onClick={() => setShowNotifs(false)}>×</button>
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginBottom: 8 }}>
+                  {[
+                    { k: 'all', l: `All (${notifData.counts?.total || 0})` },
+                    { k: 'critical', l: `Critical (${notifData.counts?.critical || 0})` },
+                    { k: 'approval', l: `Approval (${notifData.counts?.approval || 0})` },
+                    { k: 'stock', l: `Stock (${notifData.counts?.stock || 0})` },
+                    { k: 'qc', l: `QC (${notifData.counts?.qc || 0})` },
+                    { k: 'tat', l: `TAT (${notifData.counts?.tat || 0})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.k}
+                      type="button"
+                      className={`small ${notifCat === tab.k ? 'primary' : ''}`}
+                      style={{ minHeight: 24, fontSize: 11, padding: '0 7px' }}
+                      onClick={() => setNotifCat(tab.k)}
+                    >
+                      {tab.l}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {(notifData.items || [])
+                    .filter((x) => notifCat === 'all' || x.category === notifCat)
+                    .slice(0, 12)
+                    .map((n) => (
+                      <div
+                        key={n.id}
+                        onClick={() => {
+                          if (n.registration_id) setSelectedRegistrationId(n.registration_id);
+                          setShowNotifs(false);
+                          navigate(n.target_menu || 'results', n.target_sub || 'critical');
+                        }}
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          background: 'var(--surface2)',
+                          border: '1px solid var(--border)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div className="between" style={{ gap: 6 }}>
+                          <strong style={{ fontSize: 12 }}>{n.title}</strong>
+                          <span className={`tag ${n.severity}`}>{n.status_label}</span>
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>{n.subtitle}</div>
+                      </div>
+                    ))}
+                  {(notifData.items || []).filter((x) => notifCat === 'all' || x.category === notifCat).length === 0 && (
+                    <div style={{ padding: 14, textAlign: 'center', fontSize: 12, color: 'var(--muted)' }}>
+                      No active alerts in this category.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
           <div style={{ textAlign: 'right', lineHeight: 1.2, paddingLeft: 4 }}>
             <div style={{ fontWeight: 600, fontSize: 12.5 }}>{user.full_name}</div>
             <div style={{ fontSize: 11, color: 'var(--muted)' }}>{user.role_name}</div>
@@ -534,7 +657,20 @@ export const AppShell: React.FC<Props> = ({ children }) => {
                 </button>
               )}
               <span>
-                {activeMenuObj?.label} / <strong style={{ color: 'var(--text)' }}>{activeSubObj?.label}</strong>
+                {user.role_code === 'tadmin' && !previewRole ? (
+                  <>
+                    Administrator /{' '}
+                    <strong style={{ color: 'var(--text)' }}>
+                      {MASTER_ADMIN_MENUS.find(
+                        (m) => m.sub === activeSub || (m.sub === 'master-overview' && activeSub === 'tadmin'),
+                      )?.label || 'Overview'}
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    {activeMenuObj?.label} / <strong style={{ color: 'var(--text)' }}>{activeSubObj?.label}</strong>
+                  </>
+                )}
               </span>
             </div>
           </div>
@@ -551,14 +687,17 @@ export const AppShell: React.FC<Props> = ({ children }) => {
             bottom: 20,
             left: '50%',
             transform: 'translateX(-50%)',
-            background: '#1f2430',
-            color: '#fff',
+            background: 'var(--surface)',
+            backdropFilter: 'blur(16px)',
+            WebkitBackdropFilter: 'blur(16px)',
+            color: 'var(--text)',
+            border: '1px solid var(--glass-border)',
             padding: '10px 18px',
-            borderRadius: 8,
+            borderRadius: 10,
             fontSize: 13,
             fontWeight: 500,
             zIndex: 200,
-            boxShadow: '0 6px 20px rgba(0,0,0,0.25)',
+            boxShadow: 'var(--shadow)',
           }}
         >
           {toast}

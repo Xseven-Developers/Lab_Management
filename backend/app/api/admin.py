@@ -29,7 +29,7 @@ def require_admin(user: User = Depends(get_current_user)) -> User:
 
 def require_tadmin(user: User = Depends(get_current_user)) -> User:
     if not user.role or user.role.code != "tadmin":
-        raise HTTPException(status_code=403, detail="Technical Admin (Platform Owner) access only")
+        raise HTTPException(status_code=403, detail="Administrator (Platform Owner) access only")
     return user
 
 
@@ -37,6 +37,12 @@ def require_tadmin(user: User = Depends(get_current_user)) -> User:
 def list_locations(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     from app.db.models import Invoice
     locs = db.query(Location).filter(Location.lab_id == user.lab_id).all()
+    cc_settings = {
+        s.setting_key: s.setting_value
+        for s in db.query(LabSetting)
+        .filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key.like("cc_allow_change_%"))
+        .all()
+    }
     out = []
     for l in locs:
         outstanding = sum(
@@ -53,6 +59,7 @@ def list_locations(user: User = Depends(get_current_user), db: Session = Depends
             "is_active": l.is_active,
             "security_amount": float(l.security_amount) if l.security_amount is not None else None,
             "outstanding": outstanding,
+            "allow_cc_change": cc_settings.get(f"cc_allow_change_{l.id}") == "1",
         })
     return out
 
@@ -61,6 +68,7 @@ class LocationSecurityUpdate(BaseModel):
     security_amount: Optional[float] = None
     is_active: Optional[bool] = None
     payment_type: Optional[str] = None
+    allow_cc_change: Optional[bool] = None
 
 
 @router.patch("/locations/{location_id}")
@@ -74,14 +82,23 @@ def update_location_security(
     loc = db.query(Location).filter(Location.id == location_id, Location.lab_id == user.lab_id).first()
     if not loc:
         raise HTTPException(status_code=404, detail="Location not found")
-    loc.security_amount = Decimal(str(payload.security_amount)) if payload.security_amount is not None else None
+    if "security_amount" in payload.model_fields_set:
+        loc.security_amount = Decimal(str(payload.security_amount)) if payload.security_amount is not None else None
     if payload.is_active is not None:
         loc.is_active = payload.is_active
     if payload.payment_type is not None:
         loc.payment_type = payload.payment_type
-    write_audit(db, user, "UPDATE_LOCATION_SECURITY", "location", loc.code, new_value=f"payment_type={loc.payment_type}, security={loc.security_amount}, active={loc.is_active}")
+    if payload.allow_cc_change is not None:
+        skey = f"cc_allow_change_{loc.id}"
+        row = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == skey).first()
+        sval = "1" if payload.allow_cc_change else "0"
+        if not row:
+            db.add(LabSetting(lab_id=user.lab_id, setting_key=skey, setting_value=sval))
+        else:
+            row.setting_value = sval
+    write_audit(db, user, "UPDATE_LOCATION_SECURITY", "location", loc.code, new_value=f"payment_type={loc.payment_type}, security={loc.security_amount}, active={loc.is_active}, allow_cc_change={payload.allow_cc_change}")
     db.commit()
-    return {"id": loc.id, "security_amount": float(loc.security_amount) if loc.security_amount is not None else None, "is_active": loc.is_active}
+    return {"id": loc.id, "security_amount": float(loc.security_amount) if loc.security_amount is not None else None, "is_active": loc.is_active, "allow_cc_change": payload.allow_cc_change}
 
 
 class LocationCreate(BaseModel):
@@ -115,8 +132,15 @@ def create_location(payload: LocationCreate, user: User = Depends(require_admin)
 @router.get("/users")
 def list_users(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     users = db.query(User).filter(User.lab_id == user.lab_id).all()
-    return [
-        {
+    out = []
+    for u in users:
+        cp = {"allow": {}, "deny": {}}
+        if getattr(u, "custom_permissions_json", None):
+            try:
+                cp = json.loads(u.custom_permissions_json)
+            except Exception:
+                pass
+        out.append({
             "id": u.id,
             "username": u.username,
             "full_name": u.full_name,
@@ -126,10 +150,10 @@ def list_users(user: User = Depends(get_current_user), db: Session = Depends(get
             "location_id": u.location_id,
             "location_name": u.location.name if u.location else "All Centers",
             "is_active": u.is_active,
+            "custom_permissions": cp,
             "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
-        }
-        for u in users
-    ]
+        })
+    return out
 
 
 class UserCreate(BaseModel):
@@ -198,8 +222,148 @@ def reset_user_password(
     return {"reset": True}
 
 
+PRESET_LAB_ROLES = [
+    (
+        "cc_admin",
+        "CC Admin",
+        {
+            "dashboard": ["overview"],
+            "patient": ["list", "new", "doctors"],
+            "samples": ["tracking", "home", "labels"],
+            "results": ["entry", "critical", "patient-reports"],
+            "accounting": ["invoices", "payments"],
+            "reports": ["templates", "online"],
+        },
+        {"add_payment": True, "edit_result": True, "approve_report": True, "export_excel": True, "print_report": True},
+    ),
+    (
+        "cc_reception",
+        "CC Receptionist",
+        {
+            "dashboard": ["overview"],
+            "patient": ["list", "new", "doctors"],
+            "samples": ["tracking", "home", "labels"],
+            "results": ["patient-reports"],
+            "accounting": ["invoices", "payments"],
+            "reports": ["online"],
+        },
+        {"add_payment": True, "export_excel": True, "print_report": True},
+    ),
+    (
+        "report_viewer",
+        "Only Report View",
+        {
+            "dashboard": ["overview"],
+            "results": ["patient-reports"],
+            "reports": ["online"],
+        },
+        {},
+    ),
+    (
+        "report_printer",
+        "Only Report Printing",
+        {
+            "dashboard": ["overview"],
+            "results": ["patient-reports"],
+            "reports": ["templates", "online"],
+        },
+        {"export_excel": True, "print_report": True},
+    ),
+    (
+        "report_approver",
+        "Only Report Approval",
+        {
+            "dashboard": ["overview"],
+            "results": ["entry", "critical", "patient-reports"],
+        },
+        {"approve_report": True, "return_result": True, "print_report": True},
+    ),
+]
+
+
+def _ensure_preset_roles(db: Session, lab_id: int):
+    added = False
+    existing_codes = {r.code for r in db.query(Role).filter(Role.lab_id == lab_id).all()}
+    for rcode, rname, perms_dict, acts_dict in PRESET_LAB_ROLES:
+        if rcode in existing_codes:
+            continue
+        r = Role(lab_id=lab_id, code=rcode, name=rname, is_system=True)
+        db.add(r)
+        db.flush()
+        for mkey, subs in perms_dict.items():
+            for sk in subs:
+                db.add(RolePermission(role_id=r.id, menu_key=mkey, submenu_key=sk, action="view", allowed=True))
+        for akey, aval in acts_dict.items():
+            if aval:
+                db.add(RolePermission(role_id=r.id, menu_key="_actions", submenu_key="_actions", action=akey, allowed=True))
+        added = True
+    if added:
+        db.commit()
+
+
+class UserUpdateIn(BaseModel):
+    full_name: Optional[str] = None
+    role_id: Optional[int] = None
+    location_id: Optional[int] = None  # 0 or None clears CC assignment
+    is_active: Optional[bool] = None
+
+
+@router.put("/users/{target_user_id}")
+def update_lab_user(
+    target_user_id: int,
+    payload: UserUpdateIn,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    u = db.query(User).filter(User.id == target_user_id, User.lab_id == user.lab_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    if payload.full_name is not None and payload.full_name.strip():
+        u.full_name = payload.full_name.strip()
+    if payload.role_id is not None:
+        role = db.query(Role).filter(Role.id == payload.role_id, Role.lab_id == user.lab_id).first()
+        if not role:
+            raise HTTPException(status_code=404, detail="Role not found")
+        u.role_id = role.id
+    if payload.location_id is not None:
+        if payload.location_id == 0:
+            u.location_id = None
+        else:
+            loc = db.query(Location).filter(Location.id == payload.location_id, Location.lab_id == user.lab_id).first()
+            if not loc:
+                raise HTTPException(status_code=404, detail="Collection center not found")
+            u.location_id = loc.id
+    if payload.is_active is not None:
+        u.is_active = payload.is_active
+    write_audit(db, user, "UPDATE_USER", "user", u.username, new_value=f"role={u.role_id},loc={u.location_id}")
+    db.commit()
+    return {"updated": True, "id": u.id, "role_id": u.role_id, "location_id": u.location_id}
+
+
+class UserPermsOverrideIn(BaseModel):
+    allow: dict = {}
+    deny: dict = {}
+
+
+@router.put("/users/{target_user_id}/permissions")
+def update_lab_user_permissions(
+    target_user_id: int,
+    payload: UserPermsOverrideIn,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    u = db.query(User).filter(User.id == target_user_id, User.lab_id == user.lab_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    u.custom_permissions_json = json.dumps({"allow": payload.allow or {}, "deny": payload.deny or {}})
+    write_audit(db, user, "UPDATE_USER_PERMS", "user", u.username)
+    db.commit()
+    return {"updated": True, "id": u.id}
+
+
 @router.get("/roles")
 def list_roles(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _ensure_preset_roles(db, user.lab_id)
     roles = db.query(Role).filter(Role.lab_id == user.lab_id).all()
     out = []
     for r in roles:
@@ -211,6 +375,8 @@ def list_roles(user: User = Depends(get_current_user), db: Session = Depends(get
                 actions[p.action] = True
             else:
                 sub_map.setdefault(p.menu_key, []).append(p.submenu_key)
+        if r.code == "super":
+            actions.setdefault("change_cc", True)
         out.append({
             "id": r.id,
             "name": r.name,
@@ -1235,7 +1401,7 @@ def clone_msds_to_lab(lab_id: int, user: User = Depends(require_tadmin), db: Ses
     cat_map = {}
     for cid, sc in src_cats.items():
         if sc.name not in dst_cats:
-            nc = TestCategory(lab_id=lab_id, name=sc.name, sort_order=sc.sort_order)
+            nc = TestCategory(lab_id=lab_id, name=sc.name, department=sc.department or sc.name)
             db.add(nc)
             db.flush()
             dst_cats[sc.name] = nc
@@ -1253,8 +1419,9 @@ def clone_msds_to_lab(lab_id: int, user: User = Depends(require_tadmin), db: Ses
             code=st.code,
             name=st.name,
             base_rate=st.base_rate,
-            specimen_type=st.specimen_type,
+            sample_type=st.sample_type,
             container=st.container,
+            method=st.method,
             tat_hours=st.tat_hours,
             is_active=st.is_active,
         )
@@ -1281,19 +1448,30 @@ def clone_msds_to_lab(lab_id: int, user: User = Depends(require_tadmin), db: Ses
             db.add(TestParameter(test_id=nt.id, parameter_id=np.id, sort_order=tp.sort_order))
             for rr in db.query(ReferenceRange).filter(ReferenceRange.parameter_id == sp.id).all():
                 db.add(ReferenceRange(
+                    lab_id=lab_id,
                     parameter_id=np.id,
-                    gender=rr.gender,
-                    age_min_days=rr.age_min_days,
-                    age_max_days=rr.age_max_days,
+                    sex=rr.sex,
+                    age_from=rr.age_from,
+                    age_to=rr.age_to,
+                    pregnancy=rr.pregnancy,
                     normal_low=rr.normal_low,
                     normal_high=rr.normal_high,
                     critical_low=rr.critical_low,
                     critical_high=rr.critical_high,
-                    text_range=rr.text_range,
+                    range_text=rr.range_text,
                 ))
     write_audit(db, user, "CLONE_MSDS_MASTER", "laboratory", str(lab_id), new_value=f"cloned={cloned}")
     db.commit()
     return {"cloned_tests": cloned}
+
+
+@router.post("/platform/sync-master-catalog")
+def sync_master_catalog_endpoint(lab_id: int = Query(1), user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
+    from app.db.master_catalog import sync_master_test_ranges
+    stats = sync_master_test_ranges(db, lab_id)
+    write_audit(db, user, "SYNC_MASTER_TEST_CATALOG", "laboratory", str(lab_id), new_value=json.dumps(stats))
+    db.commit()
+    return stats
 
 
 @router.get("/platform/agents")

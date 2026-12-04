@@ -822,6 +822,192 @@ def test_collection_time_sample_lock_edited_payment_bills_and_dashboard_custom(c
     assert ccbill.status_code == 200 and "header" in ccbill.json() and "rows" in ccbill.json()
 
 
+def test_cc_roles_employee_cc_assignment_and_report_permissions(client: TestClient):
+    import uuid
+
+    super_token = _login(client, "admin", "admin123")
+    sh = {"Authorization": f"Bearer {super_token}"}
+    suffix = uuid.uuid4().hex[:5].lower()
+
+    # 1. Verify all 5 preset CC & report roles exist
+    roles_res = client.get("/api/v1/admin/roles", headers=sh).json()["roles"]
+    codes = {r["code"]: r for r in roles_res}
+    for req_code in ("cc_admin", "cc_reception", "report_viewer", "report_printer", "report_approver"):
+        assert req_code in codes, f"Missing preset role {req_code}"
+
+    locs = client.get("/api/v1/admin/locations", headers=sh).json()
+    cc2 = locs[1] if len(locs) > 1 else locs[0]
+
+    # 2. Create an employee login assigned to cc2 with Only Report View role
+    uname = f"emp_{suffix}"
+    cr = client.post(
+        "/api/v1/admin/users",
+        headers=sh,
+        json={
+            "username": uname,
+            "password": "Emp@123",
+            "full_name": f"Employee {suffix}",
+            "role_id": codes["report_viewer"]["id"],
+            "location_id": cc2["id"],
+        },
+    )
+    assert cr.status_code == 200, cr.text
+    uid = cr.json()["id"]
+
+    # 3. Log in as report_viewer -> print_report must be False & location_name matches cc2
+    etok = _login(client, uname, "Emp@123")
+    eme = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {etok}"}).json()
+    assert eme["location_id"] == cc2["id"] and eme["location_name"] == cc2["name"]
+    assert eme["actions"]["print_report"] is False
+
+    # 4. Update employee role to cc_reception and confirm print_report & registration isolation
+    up = client.put(
+        f"/api/v1/admin/users/{uid}",
+        headers=sh,
+        json={"role_id": codes["cc_reception"]["id"], "location_id": cc2["id"]},
+    )
+    assert up.status_code == 200
+    etok2 = _login(client, uname, "Emp@123")
+    eme2 = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {etok2}"}).json()
+    assert eme2["actions"]["print_report"] is True and eme2["actions"]["add_payment"] is True
+
+    # 5. Per-user permission override directly via Lab Admin endpoint
+    ov = client.put(
+        f"/api/v1/admin/users/{uid}/permissions",
+        headers=sh,
+        json={"allow": {"reports": ["analytics"]}, "deny": {}},
+    )
+    assert ov.status_code == 200
+    eme3 = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {etok2}"}).json()
+    assert "analytics" in eme3["permissions"].get("reports", [])
+
+
+def test_master_catalog_ranges_administrator_label_and_six_doctor_pdf(client: TestClient):
+    # 1. Verify techadmin uses Administrator label (never "Technical Admin")
+    t_token = _login(client, "techadmin", "tech123")
+    th = {"Authorization": f"Bearer {t_token}"}
+    tme = client.get("/api/v1/auth/me", headers=th).json()
+    assert tme["role_name"] == "Administrator"
+    assert "technical" not in tme["full_name"].lower()
+    admin_menu = next(m for m in tme["menu_catalog"] if m["menu"] == "admin")
+    assert all("technical" not in s["label"].lower() for s in admin_menu["submenus"])
+
+    # 2. Verify Master Test Catalog (~633 imported tests + starter 8) & patient-type ranges
+    super_token = _login(client, "admin", "admin123")
+    sh = {"Authorization": f"Bearer {super_token}"}
+    tests = client.get("/api/v1/msds/tests", headers=sh).json()
+    assert len(tests) >= 630, f"Expected >=630 master tests, got {len(tests)}"
+    codes = {t["code"]: t for t in tests}
+    assert "5059" in codes and "3353" in codes and "58645623" in codes
+
+    det = client.get(f"/api/v1/msds/tests/{codes['3353']['id']}/detail", headers=sh).json()
+    sexes = {r["sex"] for p in det["parameters"] for r in p["ranges"]}
+    assert {"Male", "Female", "Child", "Infant"}.issubset(sexes)
+
+    interps = client.get("/api/v1/msds/interpretations", headers=sh).json()
+    assert len(interps) >= 250
+
+    # 3. Verify 6-doctor footer template PDF renders cleanly
+    tpl_res = client.post(
+        "/api/v1/admin/print-templates",
+        headers=sh,
+        json={
+            "name": "Six Doctors Test",
+            "format": "A4",
+            "header_layout": "50-50",
+            "is_default": False,
+            "config_json": (
+                '{"footerDoctors":['
+                '{"name":"Dr. A","designation":"Pathologist","qualification":"MBBS"},'
+                '{"name":"Dr. B","designation":"Hematologist","qualification":"FCPS"},'
+                '{"name":"Dr. C","designation":"Microbiologist","qualification":"MPhil"},'
+                '{"name":"Dr. D","designation":"Biochemist","qualification":"PhD"},'
+                '{"name":"Dr. E","designation":"Histopathologist","qualification":"FCPS"},'
+                '{"name":"Dr. F","designation":"Director Lab","qualification":"FRCP"}'
+                ']}'
+            ),
+        },
+    )
+    assert tpl_res.status_code == 200
+    tpl_id = tpl_res.json()["id"]
+    rpts = client.get("/api/v1/reports", headers=sh).json()
+    assert len(rpts) >= 1
+    pdf = client.get(f"/api/v1/reports/{rpts[0]['id']}/pdf?template_id={tpl_id}", headers=sh)
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
+
+    # 4. Non-registration role lacks patient.new permission & non-super cannot change CC on registration
+    cashier_tok = _login(client, "cashier", "cashier123")
+    cme = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {cashier_tok}"}).json()
+    assert "new" not in cme["permissions"].get("patient", [])
+
+    gulberg_tok = _login(client, "gulberg", "gulberg123")
+    gh = {"Authorization": f"Bearer {gulberg_tok}"}
+    g_reg = client.post(
+        "/api/v1/registrations",
+        headers=gh,
+        json={
+            "name": "Locked CC Check",
+            "age_years": 26,
+            "gender": "Male",
+            "mobile": "03007778899",
+            "location_id": 1,  # Attempting to forge Main Lab CC must be ignored
+            "test_ids": [tests[0]["id"]],
+            "paid_amount": 0,
+            "payment_method": "Cash",
+        },
+    )
+    assert g_reg.status_code == 200, g_reg.text
+    gulberg_patients = client.get("/api/v1/patients?search=Locked CC Check", headers=gh).json()
+    assert len(gulberg_patients) >= 1 and "Gulberg" in gulberg_patients[0]["location_name"]
+
+    # 5. Super Admin has change_cc by default; role-wise & CC-wise assignment works and reverts cleanly
+    admin_me = client.get("/api/v1/auth/me", headers=sh).json()
+    assert admin_me["actions"]["change_cc"] is True
+    g_me = client.get("/api/v1/auth/me", headers=gh).json()
+    assert g_me["actions"]["change_cc"] is False
+
+    # Enable CC-wise change_cc on Gulberg (loc_id=2), verify, then disable
+    locs = client.get("/api/v1/admin/locations", headers=sh).json()
+    gul_loc = next(l for l in locs if "Gulberg" in l["name"])
+    client.patch(f"/api/v1/admin/locations/{gul_loc['id']}", headers=sh, json={"allow_cc_change": True})
+    g_me2 = client.get("/api/v1/auth/me", headers=gh).json()
+    assert g_me2["actions"]["change_cc"] is True
+    client.patch(f"/api/v1/admin/locations/{gul_loc['id']}", headers=sh, json={"allow_cc_change": False})
+    g_me3 = client.get("/api/v1/auth/me", headers=gh).json()
+    assert g_me3["actions"]["change_cc"] is False
+
+    # 6. Notification Center + Dashboard Category/Workflow Charts + Multi-Select Notes & Test-End Interpretation
+    notif_res = client.get("/api/v1/dashboard/notifications", headers=sh)
+    assert notif_res.status_code == 200
+    njson = notif_res.json()
+    assert "counts" in njson and "items" in njson
+    dash_full = client.get("/api/v1/dashboard/overview?period=week", headers=sh).json()
+    assert "category_breakdown" in dash_full and "workflow_pipeline" in dash_full and "notifications_summary" in dash_full
+
+    wl = client.get("/api/v1/worklist?status=All", headers=sh).json()
+    if wl:
+        rdet = client.get(f"/api/v1/results/{wl[0]['registration_id']}", headers=sh).json()
+        rt0 = rdet["tests"][0]
+        if rt0.get("parameters"):
+            p0 = rt0["parameters"][0]
+            save_r = client.put(
+                f"/api/v1/results/{rt0['registration_test_id']}",
+                headers=sh,
+                json={
+                    "parameters": [{"parameter_id": p0["parameter_id"], "value_text": p0.get("value_text") or "12", "interpretation": "Param-wise note"}],
+                    "selected_notes": ["Sample hemolyzed", "Correlate clinically"],
+                    "test_interpretation": "Final test interpretation printed at last.",
+                },
+            )
+            assert save_r.status_code == 200
+            rdet2 = client.get(f"/api/v1/results/{wl[0]['registration_id']}", headers=sh).json()
+            rt_saved = next(x for x in rdet2["tests"] if x["registration_test_id"] == rt0["registration_test_id"])
+            assert rt_saved["selected_notes"] == ["Sample hemolyzed", "Correlate clinically"]
+            assert rt_saved["test_interpretation"] == "Final test interpretation printed at last."
+
+
+
+
 
 
 

@@ -65,7 +65,7 @@ def resolve_location_scope(user: User, requested_location_id: Optional[int] = No
     """
     Scope §19.3 Center Isolation Enforcement:
     - If user is assigned to a specific location_id, force that location_id (ignore client-supplied filter).
-    - If user.location_id is None (Super Admin / Technical Admin), allow optional requested_location_id or None (all).
+    - If user.location_id is None (Lab Super Admin / Administrator), allow optional requested_location_id or None (all).
     """
     if user.location_id is not None:
         return user.location_id

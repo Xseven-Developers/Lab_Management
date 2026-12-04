@@ -1,6 +1,22 @@
 import { create } from 'zustand';
 import { apiFetch } from '../api/client';
 
+export type ThemeVariant = 'liquid-glass-blue' | 'professional' | 'liquid-glass-light' | 'liquid-glass-dark';
+
+const VALID_THEMES: ThemeVariant[] = ['liquid-glass-blue', 'professional', 'liquid-glass-light', 'liquid-glass-dark'];
+
+export function normalizeTheme(raw: string | null | undefined): ThemeVariant {
+  if (raw === 'dark') return 'liquid-glass-dark';
+  if (raw === 'light') return 'liquid-glass-blue';
+  if (raw && (VALID_THEMES as string[]).includes(raw)) return raw as ThemeVariant;
+  return 'liquid-glass-blue';
+}
+
+export function getSavedThemeForUser(username?: string | null): ThemeVariant {
+  const userKey = username ? localStorage.getItem(`lab_theme_${username}`) : null;
+  return normalizeTheme(userKey || localStorage.getItem('lab_theme'));
+}
+
 export interface MeResponse {
   id: number;
   username: string;
@@ -21,7 +37,7 @@ export interface MeResponse {
 interface AppState {
   user: MeResponse | null;
   viewMode: 'navbar' | 'sidebar';
-  theme: 'light' | 'dark';
+  theme: ThemeVariant;
   toast: string | null;
   activeMenu: string;
   activeSub: string;
@@ -31,6 +47,7 @@ interface AppState {
   selectedRegistrationId: number | null;
   selectedLocationId: number | null;
   setViewMode: (m: 'navbar' | 'sidebar') => void;
+  setTheme: (t: ThemeVariant) => void;
   toggleTheme: () => void;
   showToast: (msg: string) => void;
   navigate: (menu: string, sub?: string) => void;
@@ -80,7 +97,7 @@ const PREVIEW_ROLE_PERMS: Record<string, Record<string, string[]>> = {
 export const useAppStore = create<AppState>((set, get) => ({
   user: null,
   viewMode: (localStorage.getItem('lab_view') as 'navbar' | 'sidebar') || 'navbar',
-  theme: (localStorage.getItem('lab_theme') as 'light' | 'dark') || 'light',
+  theme: getSavedThemeForUser(null),
   toast: null,
   activeMenu: 'dashboard',
   activeSub: 'overview',
@@ -99,11 +116,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ previewRole: roleCode, activeMenu: 'dashboard', activeSub: 'overview' });
   },
 
-  toggleTheme: () => {
-    const next = get().theme === 'light' ? 'dark' : 'light';
+  setTheme: (t) => {
+    const next = normalizeTheme(t);
+    const uname = get().user?.username;
     localStorage.setItem('lab_theme', next);
+    if (uname) localStorage.setItem(`lab_theme_${uname}`, next);
     document.documentElement.setAttribute('data-theme', next);
     set({ theme: next });
+  },
+
+  toggleTheme: () => {
+    const order: ThemeVariant[] = ['liquid-glass-blue', 'professional', 'liquid-glass-light', 'liquid-glass-dark'];
+    const idx = order.indexOf(get().theme);
+    get().setTheme(order[(idx + 1) % order.length]);
   },
 
   showToast: (msg) => {
@@ -147,13 +172,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadMe: async () => {
     const me = await apiFetch<MeResponse>('/auth/me');
+    const userTheme = getSavedThemeForUser(me.username);
+    document.documentElement.setAttribute('data-theme', userTheme);
     if (me.role_code === 'tadmin') {
-      set({ user: me, previewRole: null, activeMenu: 'admin', activeSub: 'master-overview', navHistory: [] });
+      set({ user: me, theme: userTheme, previewRole: null, activeMenu: 'admin', activeSub: 'master-overview', navHistory: [] });
       if (typeof window !== 'undefined' && window.history?.replaceState) {
         window.history.replaceState({ menu: 'admin', sub: 'master-overview' }, '', '#admin/master-overview');
       }
     } else {
-      set({ user: me, previewRole: null, activeMenu: 'dashboard', activeSub: 'overview', navHistory: [] });
+      set({ user: me, theme: userTheme, previewRole: null, activeMenu: 'dashboard', activeSub: 'overview', navHistory: [] });
       if (typeof window !== 'undefined' && window.history?.replaceState) {
         window.history.replaceState({ menu: 'dashboard', sub: 'overview' }, '', '#dashboard/overview');
       }

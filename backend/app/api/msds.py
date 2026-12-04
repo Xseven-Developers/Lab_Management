@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 import openpyxl
 from app.db.session import get_db
 from app.db.models import (
@@ -24,7 +24,7 @@ def list_tests(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    q = db.query(Test).filter(Test.lab_id == user.lab_id, Test.deleted_at.is_(None))
+    q = db.query(Test).options(joinedload(Test.category)).filter(Test.lab_id == user.lab_id, Test.deleted_at.is_(None))
     tests = q.order_by(Test.code.asc()).all()
     counts = dict(
         db.query(TestParameter.test_id, func.count(TestParameter.id))
@@ -709,7 +709,7 @@ async def import_parameters_excel(
 
 @router.get("/normal-values")
 def list_normal_values(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rows = db.query(ReferenceRange).filter(ReferenceRange.lab_id == user.lab_id).all()
+    rows = db.query(ReferenceRange).options(joinedload(ReferenceRange.parameter)).filter(ReferenceRange.lab_id == user.lab_id).all()
     return [
         {
             "id": r.id,

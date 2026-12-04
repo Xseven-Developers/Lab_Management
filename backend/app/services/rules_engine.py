@@ -28,6 +28,47 @@ def parse_result_numeric(raw: str) -> Tuple[Optional[Decimal], Optional[str]]:
         return None, symbol
 
 
+def match_reference_range(
+    ranges: List[ReferenceRange],
+    sex: str = "All",
+    age_years: Optional[int] = None,
+) -> Optional[ReferenceRange]:
+    """Select the best matching reference range across New born, Infant, Child, Male/Female, and All bands."""
+    if not ranges:
+        return None
+    age = age_years if age_years is not None else 30
+    sex_low = (sex or "All").strip().lower()
+
+    if age_years is not None and age <= 0:
+        for lbl in ("new born", "infant"):
+            m = next((rr for rr in ranges if rr.sex.strip().lower() == lbl), None)
+            if m:
+                return m
+    elif age_years is not None and age <= 1:
+        m = next((rr for rr in ranges if rr.sex.strip().lower() == "infant"), None)
+        if m:
+            return m
+    elif age_years is not None and 1 < age <= 12:
+        for lbl in ("child", "child2"):
+            m = next((rr for rr in ranges if rr.sex.strip().lower() == lbl), None)
+            if m:
+                return m
+
+    for rr in ranges:
+        if rr.sex.strip().lower() == sex_low and rr.age_from <= age <= rr.age_to:
+            return rr
+    for rr in ranges:
+        if rr.sex.strip().lower() in ("all", "any") and rr.age_from <= age <= rr.age_to:
+            return rr
+    for rr in ranges:
+        if rr.sex.strip().lower() == sex_low:
+            return rr
+    for rr in ranges:
+        if rr.sex.strip().lower() in ("all", "any"):
+            return rr
+    return ranges[0]
+
+
 def evaluate_flag(
     db: Session,
     parameter: Parameter,
@@ -45,26 +86,14 @@ def evaluate_flag(
         return None, None, None, "ABO / Rh"
 
     if parameter.result_type in ("pos_neg", "reactive", "text", "dropdown"):
-        return None, None, None, None
+        ranges = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == parameter.id).all()
+        matched_q = match_reference_range(ranges, sex, age_years)
+        return None, None, None, (matched_q.range_text if matched_q else None)
 
     num_val, symbol = parse_result_numeric(raw_value)
 
-    # Find matching reference range (sex + age band, fallback to All)
     ranges = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == parameter.id).all()
-    matched: Optional[ReferenceRange] = None
-    age = age_years if age_years is not None else 30
-
-    for rr in ranges:
-        if rr.sex.lower() == sex.lower() and rr.age_from <= age <= rr.age_to:
-            matched = rr
-            break
-    if not matched:
-        for rr in ranges:
-            if rr.sex == "All" and rr.age_from <= age <= rr.age_to:
-                matched = rr
-                break
-    if not matched and ranges:
-        matched = ranges[0]
+    matched = match_reference_range(ranges, sex, age_years)
 
     if not matched:
         return None, num_val, symbol, None

@@ -33,13 +33,17 @@ export const ResultsModule: React.FC = () => {
   const [detail, setDetail] = useState<any>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [interps, setInterps] = useState<Record<string, string>>({});
+  const [testInterps, setTestInterps] = useState<Record<number, string>>({});
+  const [selectedNotes, setSelectedNotes] = useState<Record<number, string[]>>({});
   const [criticals, setCriticals] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
   const [doctors, setDoctors] = useState<any[]>([]);
   const [doctorFilter, setDoctorFilter] = useState<string>('');
   const [configuredInterps, setConfiguredInterps] = useState<any[]>([]);
   const [pickedInterp, setPickedInterp] = useState<Record<number, string>>({});
-  const [critTab, setCritTab] = useState<'awaiting' | 'recorded' | 'all'>('awaiting');
+  const [critTab, setCritTab] = useState<'awaiting' | 'recorded' | 'all' | 'feed'>('feed');
+  const [notifCenter, setNotifCenter] = useState<{ counts: any; items: any[] }>({ counts: {}, items: [] });
+  const [notifFeedFilter, setNotifFeedFilter] = useState<string>('all');
   const [pendingFilter, setPendingFilter] = useState<string>('All');
   const [reportSearch, setReportSearch] = useState('');
   const [wbTab, setWbTab] = useState<'result' | 'notes' | 'report' | 'history'>('result');
@@ -85,7 +89,11 @@ export const ResultsModule: React.FC = () => {
     setDetail(res);
     const vmap: Record<string, string> = {};
     const imap: Record<string, string> = {};
+    const timap: Record<number, string> = {};
+    const snmap: Record<number, string[]> = {};
     res.tests.forEach((t: any) => {
+      timap[t.registration_test_id] = t.test_interpretation || '';
+      snmap[t.registration_test_id] = Array.isArray(t.selected_notes) ? t.selected_notes : [];
       t.parameters.forEach((p: any) => {
         const key = `${t.registration_test_id}_${p.parameter_id}`;
         vmap[key] = p.value_text || '';
@@ -94,6 +102,8 @@ export const ResultsModule: React.FC = () => {
     });
     setValues(vmap);
     setInterps(imap);
+    setTestInterps(timap);
+    setSelectedNotes(snmap);
   };
 
   useEffect(() => {
@@ -107,6 +117,7 @@ export const ResultsModule: React.FC = () => {
       loadWorklist('', '', 'All', '', '');
     } else if (activeSub === 'critical') {
       apiFetch<any[]>('/critical-results').then(setCriticals);
+      apiFetch<{ counts: any; items: any[] }>('/dashboard/notifications').then(setNotifCenter).catch(() => {});
     } else if (activeSub === 'patient-reports') {
       apiFetch<any[]>('/reports').then(setReports);
     }
@@ -119,6 +130,8 @@ export const ResultsModule: React.FC = () => {
         value_text: values[`${rt.registration_test_id}_${p.parameter_id}`] || '',
         interpretation: interps[`${rt.registration_test_id}_${p.parameter_id}`] || '',
       })),
+      test_interpretation: testInterps[rt.registration_test_id] ?? '',
+      selected_notes: selectedNotes[rt.registration_test_id] ?? [],
     };
     try {
       await apiFetch(`/results/${rt.registration_test_id}`, {
@@ -243,33 +256,50 @@ export const ResultsModule: React.FC = () => {
     );
   }
 
-  // Critical Values Register matching reference screenshot
+  // Notification Center & Critical Values Register
   if (activeSub === 'critical') {
     const awaiting = criticals.filter((c) => !c.notified_at);
     const recorded = criticals.filter((c) => Boolean(c.notified_at));
     const shown = critTab === 'awaiting' ? awaiting : critTab === 'recorded' ? recorded : criticals;
+    const nCounts = notifCenter.counts || {};
+    const shownFeed = (notifCenter.items || []).filter((n) => notifFeedFilter === 'all' || n.category === notifFeedFilter);
     return (
       <div>
         <div className="between" style={{ marginBottom: 12 }}>
           <div>
-            <h1 style={{ margin: 0 }}>Critical values register</h1>
-            <div className="sub" style={{ marginBottom: 0 }}>Configured critical limits, communication records and follow-up history.</div>
+            <h1 style={{ margin: 0 }}>Notification Center &amp; Critical Alerts</h1>
+            <div className="sub" style={{ marginBottom: 0 }}>All critical values, pending approvals, stock alerts, QC warnings &amp; overdue TAT notifications.</div>
           </div>
           <div className="row">
-            <button type="button" onClick={() => exportToXlsx(shown, 'critical-values-register.xlsx', 'CriticalValues')}>
-              Export register (.xlsx)
+            <button type="button" onClick={() => exportToXlsx(critTab === 'feed' ? shownFeed : shown, 'notifications-register.xlsx', 'Notifications')}>
+              Export (.xlsx)
             </button>
             <button type="button" onClick={() => printSection('printable-critical-register')}>
               Print register
             </button>
           </div>
         </div>
+        <div className="kpis" style={{ marginBottom: 14 }}>
+          <div className="kpi-card shade-1" onClick={() => { setCritTab('feed'); setNotifFeedFilter('critical'); }} style={{ cursor: 'pointer' }}>
+            <div><div className="kpi-lbl">Critical Results</div><div className="kpi-num">{nCounts.critical ?? criticals.length}</div><div className="kpi-trend">{awaiting.length} awaiting call</div></div>
+          </div>
+          <div className="kpi-card shade-2" onClick={() => { setCritTab('feed'); setNotifFeedFilter('approval'); }} style={{ cursor: 'pointer' }}>
+            <div><div className="kpi-lbl">Pending Approvals</div><div className="kpi-num">{nCounts.approval ?? 0}</div><div className="kpi-trend">Awaiting pathologist</div></div>
+          </div>
+          <div className="kpi-card shade-3" onClick={() => { setCritTab('feed'); setNotifFeedFilter('stock'); }} style={{ cursor: 'pointer' }}>
+            <div><div className="kpi-lbl">Stock &amp; Expiry</div><div className="kpi-num">{nCounts.stock ?? 0}</div><div className="kpi-trend">Low qty / near expiry</div></div>
+          </div>
+          <div className="kpi-card shade-4" onClick={() => { setCritTab('feed'); setNotifFeedFilter('tat'); }} style={{ cursor: 'pointer' }}>
+            <div><div className="kpi-lbl">QC &amp; Overdue TAT</div><div className="kpi-num">{(nCounts.qc ?? 0) + (nCounts.tat ?? 0)}</div><div className="kpi-trend">{nCounts.qc ?? 0} QC · {nCounts.tat ?? 0} TAT</div></div>
+          </div>
+        </div>
         <div id="printable-critical-register" className="panel" style={{ padding: 0 }}>
-          <div className="row" style={{ gap: 20, padding: '10px 16px 0', borderBottom: '1px solid var(--border)' }}>
+          <div className="row" style={{ gap: 20, padding: '10px 16px 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
             {[
-              { key: 'awaiting', label: `Awaiting communication (${awaiting.length})` },
-              { key: 'recorded', label: `Communication recorded (${recorded.length})` },
-              { key: 'all', label: `All records (${criticals.length})` },
+              { key: 'feed', label: `All Notifications (${nCounts.total ?? (notifCenter.items || []).length})` },
+              { key: 'awaiting', label: `Awaiting call (${awaiting.length})` },
+              { key: 'recorded', label: `Call recorded (${recorded.length})` },
+              { key: 'all', label: `Critical register (${criticals.length})` },
             ].map((t) => {
               const active = critTab === t.key;
               return (
@@ -294,7 +324,62 @@ export const ResultsModule: React.FC = () => {
             })}
           </div>
           <div style={{ padding: 16 }}>
-            {shown.length === 0 ? (
+            {critTab === 'feed' ? (
+              <div>
+                <div className="row" style={{ gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
+                  {[
+                    { k: 'all', l: `All (${nCounts.total ?? 0})` },
+                    { k: 'critical', l: `Critical (${nCounts.critical ?? 0})` },
+                    { k: 'approval', l: `Pending Approval (${nCounts.approval ?? 0})` },
+                    { k: 'stock', l: `Stock (${nCounts.stock ?? 0})` },
+                    { k: 'qc', l: `QC (${nCounts.qc ?? 0})` },
+                    { k: 'tat', l: `Overdue TAT (${nCounts.tat ?? 0})` },
+                  ].map((f) => (
+                    <button
+                      key={f.k}
+                      type="button"
+                      className={`small ${notifFeedFilter === f.k ? 'primary' : ''}`}
+                      onClick={() => setNotifFeedFilter(f.k)}
+                    >
+                      {f.l}
+                    </button>
+                  ))}
+                </div>
+                {shownFeed.length === 0 ? (
+                  <div style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+                    No notifications match this filter.
+                  </div>
+                ) : (
+                  <table>
+                    <thead>
+                      <tr><th>CATEGORY</th><th>NOTIFICATION</th><th>DETAILS</th><th>STATUS</th><th>ACTION</th></tr>
+                    </thead>
+                    <tbody>
+                      {shownFeed.map((n) => (
+                        <tr key={n.id}>
+                          <td style={{ textTransform: 'capitalize' }}><strong>{n.category}</strong></td>
+                          <td><strong>{n.title}</strong></td>
+                          <td style={{ color: 'var(--muted)' }}>{n.subtitle}</td>
+                          <td><span className={`tag ${n.severity}`}>{n.status_label}</span></td>
+                          <td>
+                            <button
+                              type="button"
+                              className="small primary"
+                              onClick={() => {
+                                if (n.registration_id) setSelectedRegistrationId(n.registration_id);
+                                useAppStore.getState().navigate(n.target_menu || 'results', n.target_sub || 'entry');
+                              }}
+                            >
+                              Open
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            ) : shown.length === 0 ? (
               <div style={{ padding: '28px 12px', textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
                 No records match this filter. Critical events appear when saved numeric results reach the configured limits.
               </div>
@@ -497,13 +582,15 @@ export const ResultsModule: React.FC = () => {
                       >
                         View Report
                       </button>
-                      <button
-                        type="button"
-                        className="small primary"
-                        onClick={() => apiDownload(`/reports/${r.id}/pdf`, `${r.report_number}.pdf`)}
-                      >
-                        <Download size={13} /> Download PDF
-                      </button>
+                      {user?.actions?.print_report !== false && (
+                        <button
+                          type="button"
+                          className="small primary"
+                          onClick={() => apiDownload(`/reports/${r.id}/pdf`, `${r.report_number}.pdf`)}
+                        >
+                          <Download size={13} /> Download PDF
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -737,6 +824,8 @@ export const ResultsModule: React.FC = () => {
                     ...detail,
                     tests: detail.tests.map((rt: any) => ({
                       ...rt,
+                      test_interpretation: testInterps[rt.registration_test_id] ?? rt.test_interpretation,
+                      selected_notes: selectedNotes[rt.registration_test_id] ?? rt.selected_notes,
                       parameters: (rt.parameters || []).map((p: any) => {
                         const k = `${rt.registration_test_id}_${p.parameter_id}`;
                         const liveVal = values[k] ?? p.value_text ?? '';
@@ -756,61 +845,130 @@ export const ResultsModule: React.FC = () => {
               {wbTab === 'notes' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                   {detail.tests.map((rt: any) => {
-                    const firstParam = rt.parameters[0];
-                    const k = firstParam ? `${rt.registration_test_id}_${firstParam.parameter_id}` : '';
-                    const allOptions = [
-                      ...configuredInterps.map((ci) => ci.text),
+                    const paramNotePool = rt.parameters.flatMap((p: any) => p.saved_notes || []);
+                    const noteOptions = Array.from(new Set([
+                      ...(rt.available_notes || []),
+                      ...paramNotePool,
                       ...STANDARD_NOTES,
+                    ].filter(Boolean)));
+                    const curSelNotes = selectedNotes[rt.registration_test_id] || [];
+                    const testInterpOpts = [
+                      ...(rt.test_interp_options || []).map((x: any) => x.text),
+                      ...configuredInterps.map((ci) => ci.text),
                     ];
                     return (
                       <div key={rt.registration_test_id} style={{ paddingBottom: 16, borderBottom: '1px solid var(--border)' }}>
                         <div className="between" style={{ marginBottom: 8 }}>
-                          <strong style={{ fontSize: 14 }}>{rt.test_name}</strong>
+                          <strong style={{ fontSize: 14 }}>{rt.test_name} ({rt.test_code})</strong>
                           {actions.edit_result && (
                             <button type="button" className="small primary" onClick={() => saveTest(rt)}>
                               Save {rt.test_code}
                             </button>
                           )}
                         </div>
-                        <div className="row" style={{ marginBottom: 10 }}>
-                          <select
-                            value={pickedInterp[rt.registration_test_id] ?? ''}
-                            onChange={(e) => setPickedInterp({ ...pickedInterp, [rt.registration_test_id]: e.target.value })}
-                            style={{ flex: 1 }}
-                          >
-                            <option value="">Choose a configured interpretation</option>
-                            {allOptions.map((txt, idx) => (
-                              <option key={idx} value={txt}>{txt}</option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const chosen = pickedInterp[rt.registration_test_id] || allOptions[0];
-                              if (k && chosen) {
-                                const prev = interps[k] ? `${interps[k]}\n` : '';
-                                setInterps({ ...interps, [k]: `${prev}${chosen}` });
-                                showToast('Interpretation template inserted');
-                              }
-                            }}
-                          >
-                            Insert template
-                          </button>
+
+                        {/* 1. Parameter-Wise Interpretations */}
+                        <div style={{ marginBottom: 12 }}>
+                          <strong style={{ fontSize: 12.5, display: 'block', marginBottom: 6 }}>1. Parameter-Wise Interpretations / Notes</strong>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            {rt.parameters.map((p: any) => {
+                              const pk = `${rt.registration_test_id}_${p.parameter_id}`;
+                              const pOpts = (p.interp_options || []).map((x: any) => x.text);
+                              return (
+                                <div key={p.parameter_id} style={{ padding: 8, borderRadius: 8, background: 'var(--surface2)', border: '1px solid var(--border)' }}>
+                                  <div className="between" style={{ marginBottom: 4 }}>
+                                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>{p.name}</span>
+                                    {pOpts.length > 0 && (
+                                      <select
+                                        value=""
+                                        onChange={(e) => {
+                                          if (e.target.value) setInterps({ ...interps, [pk]: e.target.value });
+                                        }}
+                                        style={{ minHeight: 28, fontSize: 11.5 }}
+                                      >
+                                        <option value="">Insert parameter interpretation...</option>
+                                        {pOpts.map((opt: string, oi: number) => (
+                                          <option key={oi} value={opt}>{opt}</option>
+                                        ))}
+                                      </select>
+                                    )}
+                                  </div>
+                                  <input
+                                    value={interps[pk] || ''}
+                                    onChange={(e) => setInterps({ ...interps, [pk]: e.target.value })}
+                                    placeholder={`Optional parameter interpretation for ${p.name}...`}
+                                    style={{ width: '100%', minHeight: 32, fontSize: 12 }}
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                        <label style={{ fontSize: 12, color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                          Interpretation printed with this test
-                        </label>
-                        {firstParam && (
+
+                        {/* 2. Multiple Selectable Notes + Test Interpretation AT LAST */}
+                        <div style={{ marginBottom: 10, padding: 10, borderRadius: 8, background: 'var(--surface2)', border: '1px solid var(--border)' }}>
+                          <strong style={{ fontSize: 12.5, display: 'block', marginBottom: 6 }}>2. Select Multiple Notes (Printed After Parameters)</strong>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 6 }}>
+                            {noteOptions.map((nTxt, ni) => {
+                              const checked = curSelNotes.includes(nTxt);
+                              return (
+                                <label key={ni} className="row" style={{ gap: 6, fontSize: 12, cursor: 'pointer', alignItems: 'flex-start' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      const next = e.target.checked
+                                        ? [...curSelNotes, nTxt]
+                                        : curSelNotes.filter((x) => x !== nTxt);
+                                      setSelectedNotes({ ...selectedNotes, [rt.registration_test_id]: next });
+                                    }}
+                                  />
+                                  <span>{nTxt}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="between" style={{ marginBottom: 4 }}>
+                            <label style={{ fontSize: 12.5, fontWeight: 600 }}>3. Test Interpretation (Printed Last — Below Results)</label>
+                            {testInterpOpts.length > 0 && (
+                              <div className="row" style={{ gap: 6 }}>
+                                <select
+                                  value={pickedInterp[rt.registration_test_id] ?? ''}
+                                  onChange={(e) => setPickedInterp({ ...pickedInterp, [rt.registration_test_id]: e.target.value })}
+                                  style={{ minHeight: 30, fontSize: 12, maxWidth: 280 }}
+                                >
+                                  <option value="">Choose test interpretation template...</option>
+                                  {testInterpOpts.slice(0, 80).map((txt, idx) => (
+                                    <option key={idx} value={txt}>{txt}</option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  className="small"
+                                  onClick={() => {
+                                    const chosen = pickedInterp[rt.registration_test_id] || testInterpOpts[0];
+                                    if (chosen) {
+                                      const cur = testInterps[rt.registration_test_id] || '';
+                                      setTestInterps({ ...testInterps, [rt.registration_test_id]: cur ? `${cur}\n${chosen}` : chosen });
+                                      showToast('Test interpretation inserted');
+                                    }
+                                  }}
+                                >
+                                  Insert
+                                </button>
+                              </div>
+                            )}
+                          </div>
                           <textarea
                             rows={3}
-                            value={interps[k] || ''}
-                            onChange={(e) => setInterps({ ...interps, [k]: e.target.value })}
-                            placeholder="Enter or insert the pathologist-approved text"
+                            value={testInterps[rt.registration_test_id] || ''}
+                            onChange={(e) => setTestInterps({ ...testInterps, [rt.registration_test_id]: e.target.value })}
+                            placeholder="Final clinical interpretation printed after all parameters..."
                             style={{ width: '100%' }}
                           />
-                        )}
-                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 4 }}>
-                          Add reusable interpretation text in Admin → Test Settings → Interpretations.
                         </div>
                       </div>
                     );
@@ -1046,6 +1204,48 @@ export const ResultsModule: React.FC = () => {
                       })}
                     </tbody>
                   </table>
+                  {/* Multi-Select Notes + Test Interpretation AT LAST right on Result Entry */}
+                  {(() => {
+                    const paramNotePool = rt.parameters.flatMap((p: any) => p.saved_notes || []);
+                    const quickNotes = Array.from(new Set([...(rt.available_notes || []), ...paramNotePool, ...STANDARD_NOTES].filter(Boolean)));
+                    const curNotes = selectedNotes[rt.registration_test_id] || [];
+                    return (
+                      <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, background: 'var(--surface2)', border: '1px solid var(--border)' }}>
+                        <div className="between" style={{ marginBottom: 6 }}>
+                          <strong style={{ fontSize: 12 }}>Select Multiple Notes ({curNotes.length} selected)</strong>
+                          <button type="button" className="small" onClick={() => setWbTab('notes')}>All Options →</button>
+                        </div>
+                        <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+                          {quickNotes.slice(0, 8).map((nt, ni) => {
+                            const chk = curNotes.includes(nt);
+                            return (
+                              <label key={ni} className="row" style={{ gap: 4, fontSize: 11.5, cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={chk}
+                                  onChange={(e) => {
+                                    const next = e.target.checked ? [...curNotes, nt] : curNotes.filter((x) => x !== nt);
+                                    setSelectedNotes({ ...selectedNotes, [rt.registration_test_id]: next });
+                                  }}
+                                />
+                                <span>{nt}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <label style={{ fontSize: 11.5, color: 'var(--muted)', display: 'block', marginBottom: 2 }}>
+                          Test Interpretation (Printed Last Below All Parameters)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={testInterps[rt.registration_test_id] || ''}
+                          onChange={(e) => setTestInterps({ ...testInterps, [rt.registration_test_id]: e.target.value })}
+                          placeholder="Final test interpretation printed at the bottom of the report..."
+                          style={{ width: '100%', fontSize: 12 }}
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
               ))}
             </div>

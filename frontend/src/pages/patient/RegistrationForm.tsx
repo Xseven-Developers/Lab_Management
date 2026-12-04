@@ -9,10 +9,12 @@ interface Props {
   onSuccess: (res: any) => void;
   onCancel?: () => void;
   initialEditData?: any;
+  inModal?: boolean;
 }
 
-export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initialEditData }) => {
-  const { showToast, user } = useAppStore();
+export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initialEditData, inModal = false }) => {
+  const { showToast, user, viewMode, previewRole } = useAppStore();
+  const [stickyTop, setStickyTop] = useState<number>(inModal ? 0 : viewMode === 'navbar' ? 98 : 58);
   const [submitMode, setSubmitMode] = useState<'save' | 'save_invoice' | 'save_both'>('save_invoice');
   const [tests, setTests] = useState<TestOption[]>([]);
   const [packages, setPackages] = useState<any[]>([]);
@@ -72,6 +74,25 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
   const [regLocationId, setRegLocationId] = useState<string>(user?.location_id ? String(user.location_id) : '');
 
   useEffect(() => {
+    if (inModal) {
+      setStickyTop(0);
+      return;
+    }
+    const updateOffset = () => {
+      if (window.innerWidth <= 640) {
+        setStickyTop(4);
+        return;
+      }
+      const hdr = document.querySelector('header.app-header')?.getBoundingClientRect().height || 54;
+      const bar = document.querySelector('nav.menubar')?.getBoundingClientRect().height || 0;
+      setStickyTop(Math.round(hdr + bar + 4));
+    };
+    updateOffset();
+    window.addEventListener('resize', updateOffset);
+    return () => window.removeEventListener('resize', updateOffset);
+  }, [inModal, viewMode]);
+
+  useEffect(() => {
     Promise.all([
       apiFetch<TestOption[]>('/msds/tests'),
       apiFetch<any[]>('/doctors'),
@@ -86,7 +107,12 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
       setPanels(p);
       setPackages(pkgs || []);
       setLocations(locs || []);
-      if (!regLocationId && user?.location_id) setRegLocationId(String(user.location_id));
+      if (user?.location_id) {
+        setRegLocationId(String(user.location_id));
+      } else if (!regLocationId && locs && locs.length > 0) {
+        const defLoc = locs.find((l: any) => l.is_main) || locs[0];
+        if (defLoc) setRegLocationId(String(defLoc.id));
+      }
       const fmap: Record<string, string> = {};
       f.forEach((x) => (fmap[x.field_key] = x.visibility));
       setFields(fmap);
@@ -215,6 +241,8 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
     return () => window.removeEventListener('online', onOnline);
   }, []);
 
+  const canChangeCC = Boolean(user?.actions?.change_cc) && !previewRole && locations.length > 0;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !mobile.trim()) {
@@ -248,7 +276,7 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
       collection_type: collectionType,
       sample_collected_now: sampleCollectedNow,
       collected_at: collectionTime || null,
-      location_id: regLocationId ? Number(regLocationId) : null,
+      location_id: canChangeCC && regLocationId ? Number(regLocationId) : (user?.location_id || null),
       test_ids: selectedTests.map((t) => t.id),
       discount_type: 'amount',
       discount_value: discAmt,
@@ -291,26 +319,28 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
           <button type="button" className="small primary" onClick={syncOfflineQueue}>Sync Offline Queue</button>
         </div>
       )}
-      {/* Live Summary Strip — fixed/sticky on scroll */}
+      {/* Live Summary Strip — fixed/sticky directly beneath nav on scroll */}
       <div
         className="between"
         style={{
           position: 'sticky',
-          top: 54,
-          zIndex: 30,
-          background: 'var(--accent-bg)',
-          border: '1px solid var(--border)',
-          borderRadius: 8,
+          top: stickyTop,
+          zIndex: 45,
+          background: 'color-mix(in srgb, var(--surface-solid) 94%, var(--accent-bg))',
+          backdropFilter: 'blur(16px)',
+          WebkitBackdropFilter: 'blur(16px)',
+          border: '1.5px solid var(--accent)',
+          borderRadius: 12,
           padding: '10px 14px',
-          boxShadow: '0 4px 12px rgba(15, 23, 42, 0.08)',
+          boxShadow: '0 8px 24px rgba(29, 78, 216, 0.14)',
         }}
       >
         <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <strong>{name || 'New Patient'}</strong> · {selectedTests.length} test(s) ·{' '}
           <span className={`tag ${priority === 'Urgent' ? 'red' : 'blue'}`}>{priority}</span>
-          <span className="tag" style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border2)' }}>MR #: <strong>{nextMR}</strong></span>
-          <span className="tag" style={{ background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border2)' }}>Lab #: <strong>{nextLab}</strong></span>
-          {user?.role_code === 'super' && locations.length > 0 ? (
+          <span className="tag" style={{ background: 'var(--surface2)', color: 'var(--text)', border: '1px solid var(--border2)' }}>MR #: <strong>{nextMR}</strong></span>
+          <span className="tag" style={{ background: 'var(--surface2)', color: 'var(--text)', border: '1px solid var(--border2)' }}>Lab #: <strong>{nextLab}</strong></span>
+          {canChangeCC ? (
             <div style={{ minWidth: 210 }}>
               <SearchSelect
                 options={locations.map((loc) => ({ value: String(loc.id), label: `CC: ${loc.name} (${loc.code})` }))}
@@ -320,7 +350,9 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
               />
             </div>
           ) : (
-            <span className="tag blue">CC: {user?.location_name || 'Main Lab'}</span>
+            <span className="tag blue" title="Collection Center is locked for your role">
+              CC: {locations.find((l) => String(l.id) === String(user?.location_id || regLocationId))?.name || user?.location_name || 'Main Lab'}
+            </span>
           )}
         </div>
         <div className="row" style={{ gap: 16 }}>

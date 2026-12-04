@@ -16,8 +16,17 @@ from app.db.models import (
 
 
 def seed_database(db: Session):
+    from app.db.master_catalog import sync_master_test_ranges
+
     existing_lab = db.query(Laboratory).first()
     if existing_lab:
+        # Ensure tadmin role and user carry user-friendly "Administrator" label
+        tadmin_role = db.query(Role).filter(Role.code == "tadmin").first()
+        if tadmin_role and "technical admin" in (tadmin_role.name or "").lower():
+            tadmin_role.name = "Administrator"
+        tadmin_user = db.query(User).filter(User.username == "techadmin").first()
+        if tadmin_user and "technical admin" in (tadmin_user.full_name or "").lower():
+            tadmin_user.full_name = "Administrator"
         if not db.query(User).filter(User.username == "doctor").first():
             doc_role = db.query(Role).filter(Role.lab_id == existing_lab.id, Role.code == "doctor").first()
             if not doc_role:
@@ -28,6 +37,9 @@ def seed_database(db: Session):
             if not db.query(RolePermission).filter(RolePermission.role_id == doc_role.id, RolePermission.submenu_key == "doctor-portal").first():
                 db.add(RolePermission(role_id=doc_role.id, menu_key="dashboard", submenu_key="overview", action="view", allowed=True))
                 db.add(RolePermission(role_id=doc_role.id, menu_key="patient", submenu_key="doctor-portal", action="view", allowed=True))
+        if db.query(Test).filter(Test.lab_id == existing_lab.id).count() < 100 or db.query(Test).filter(Test.lab_id == existing_lab.id, Test.base_rate <= 0).count() > 50:
+            sync_master_test_ranges(db, existing_lab.id)
+        else:
             db.commit()
         return
 
@@ -62,7 +74,7 @@ def seed_database(db: Session):
 
     # 3. Roles & Permissions
     roles_data = [
-        ("tadmin", "Technical Admin (Main Admin)"),
+        ("tadmin", "Administrator"),
         ("super", "Lab Super Admin"),
         ("reception", "Receptionist"),
         ("cashier", "Cashier"),
@@ -133,7 +145,7 @@ def seed_database(db: Session):
         ("gulberg", "gulberg123", "Gulberg Desk", "reception", locs["GULBERG"].id),
         ("liberty", "liberty123", "Liberty Desk", "reception", locs["LIBERTY"].id),
         ("cashier", "cashier123", "Cashier Counter", "cashier", locs["MAIN"].id),
-        ("techadmin", "tech123", "Technical Admin", "tadmin", None),
+        ("techadmin", "tech123", "Administrator", "tadmin", None),
         ("bilal", "tech123", "Bilal Ahmed", "tech", locs["MAIN"].id),
         ("sana", "patho123", "Dr. Sana Tariq", "patho", locs["MAIN"].id),
         ("doctor", "doctor123", "Dr. Imran Qureshi", "doctor", None),
@@ -460,3 +472,4 @@ def seed_database(db: Session):
         db.add(QCRun(lab_id=lab.id, lot_id=lot1.id, machine_id=m1.id, obtained_value=Decimal(str(val)), cv_pct=Decimal("2.0"), status="Pass", performed_by=users["bilal"].id))
 
     db.commit()
+    sync_master_test_ranges(db, lab.id)

@@ -428,7 +428,7 @@ export const ReportsModule: React.FC = () => {
                 <option value="Technician">Technician</option>
                 <option value="Pathologist">Pathologist</option>
                 <option value="Cashier">Cashier</option>
-                <option value="Technical Admin">Technical Admin</option>
+                <option value="Administrator">Administrator</option>
               </select>
             </div>
             <div>
@@ -1218,22 +1218,47 @@ export const ReportsModule: React.FC = () => {
                   {toggles.showApprovedTime && <span><strong>Approved:</strong> 27 Nov 2026, 12:05 PM</span>}
                   {toggles.showPrintTime && <span><strong>Printed:</strong> {new Date().toLocaleString()}</span>}
                 </div>
-                {toggles.showDoctorSig && footerDoctors.length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(footerDoctors.length, 4)}, minmax(0, 1fr))`, gap: 12, marginBottom: 10 }}>
-                    {footerDoctors.map((doc, dIdx) => (
-                      <div key={dIdx} style={{ textAlign: 'center', fontSize: 11, color: doc.color || '#111827' }}>
-                        {logos[doc.sigSlot] && (
-                          <img src={logos[doc.sigSlot]} alt={doc.name} style={{ maxHeight: 32, objectFit: 'contain', marginBottom: 4 }} />
-                        )}
-                        <div style={{ borderTop: `1.5px solid ${doc.lineColor || '#334155'}`, paddingTop: 4 }}>
-                          <div style={{ fontWeight: 700 }}>{doc.name || 'Pathologist'}</div>
-                          {doc.qualification && <div style={{ fontSize: 10 }}>{doc.qualification}</div>}
-                          {doc.designation && <div style={{ fontSize: 10, opacity: 0.85 }}>{doc.designation}</div>}
+                {toggles.showDoctorSig && footerDoctors.length > 0 && (() => {
+                  const rowDocs = footerDoctors.slice(0, 6);
+                  const compact = rowDocs.length >= 5;
+                  return (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: `repeat(${Math.max(1, rowDocs.length)}, minmax(0, 1fr))`,
+                        gap: compact ? 6 : 10,
+                        marginBottom: 8,
+                        alignItems: 'end',
+                      }}
+                    >
+                      {rowDocs.map((doc, dIdx) => (
+                        <div
+                          key={dIdx}
+                          style={{
+                            textAlign: 'center',
+                            fontSize: compact ? 9.5 : 10.5,
+                            lineHeight: 1.25,
+                            color: doc.color || '#111827',
+                            paddingLeft: compact ? 2 : 4,
+                            paddingRight: compact ? 2 : 4,
+                            borderRight: dIdx < rowDocs.length - 1 ? '1px solid #e2e8f0' : 'none',
+                            minWidth: 0,
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {logos[doc.sigSlot] && (
+                            <img src={logos[doc.sigSlot]} alt={doc.name} style={{ maxHeight: compact ? 26 : 32, objectFit: 'contain', marginBottom: 3 }} />
+                          )}
+                          <div style={{ borderTop: `1px solid ${doc.lineColor || '#64748b'}`, paddingTop: 3, margin: '0 3px' }}>
+                            <div style={{ fontWeight: 700 }}>{doc.name || 'Pathologist'}</div>
+                            {doc.qualification && <div style={{ fontSize: compact ? 8.5 : 9.5 }}>{doc.qualification}</div>}
+                            {doc.designation && <div style={{ fontSize: compact ? 8 : 9, opacity: 0.85 }}>{doc.designation}</div>}
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  );
+                })()}
                 {toggles.showFooter && logos.footer_banner && (
                   <div style={{ textAlign: 'center', marginBottom: 6 }}>
                     <img src={logos.footer_banner} alt="Footer Banner" style={{ maxWidth: '100%', maxHeight: 60, objectFit: 'contain' }} />
