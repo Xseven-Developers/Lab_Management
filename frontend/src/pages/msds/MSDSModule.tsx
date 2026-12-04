@@ -16,21 +16,7 @@ export const MSDSModule: React.FC = () => {
           className={`small ${activeSub === 'tests' || activeSub === 'catalog' ? 'primary' : ''}`}
           onClick={() => navigate('msds', 'tests')}
         >
-          1. Test Catalog
-        </button>
-        <button
-          type="button"
-          className={`small ${activeSub === 'parameters' || activeSub === 'normal-values' ? 'primary' : ''}`}
-          onClick={() => navigate('msds', 'parameters')}
-        >
-          2. Parameters &amp; Ranges
-        </button>
-        <button
-          type="button"
-          className={`small ${activeSub === 'normal-values' ? 'primary' : ''}`}
-          onClick={() => navigate('msds', 'normal-values')}
-        >
-          Normal Values Matrix
+          Test Catalog &amp; Parameters
         </button>
       </div>
     </div>

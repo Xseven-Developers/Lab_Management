@@ -37,10 +37,15 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const [notifData, setNotifData] = useState<{ counts: any; items: any[] }>({ counts: {}, items: [] });
   const [showNotifs, setShowNotifs] = useState(false);
   const [notifCat, setNotifCat] = useState<string>('all');
+  const [suppressedMenu, setSuppressedMenu] = useState<string | null>(null);
 
   useEffect(() => {
     if (user?.role_code === 'super') {
       apiFetch<any[]>('/admin/locations').then(setLocations).catch(() => {});
+      const adminCat = user.menu_catalog?.find((m) => m.menu === 'admin');
+      if (adminCat && !adminCat.submenus.some((s) => s.key === 'test-settings')) {
+        useAppStore.getState().loadMe().catch(() => {});
+      }
     }
   }, [user?.id, user?.role_code]);
 
@@ -450,12 +455,23 @@ export const AppShell: React.FC<Props> = ({ children }) => {
             );
             const isActive = activeMenu === m.menu || (m.menu === 'admin' && activeMenu === 'msds');
             return (
-              <div key={m.menu} className="menubar-item">
+              <div
+                key={m.menu}
+                className={`menubar-item ${suppressedMenu === m.menu ? 'menu-suppressed' : ''}`}
+                onMouseEnter={() => {
+                  if (suppressedMenu && suppressedMenu !== m.menu) setSuppressedMenu(null);
+                }}
+                onMouseLeave={() => {
+                  if (suppressedMenu === m.menu) setSuppressedMenu(null);
+                }}
+              >
                 <button
                   type="button"
                   className={`menubar-btn ${isActive ? 'active' : ''}`}
                   onClick={() => {
                     const firstKey = allowedSubs[0]?.key;
+                    setSuppressedMenu(m.menu);
+                    (document.activeElement as HTMLElement | null)?.blur?.();
                     if (firstKey?.startsWith('msds:')) navigate('msds', firstKey.slice(5));
                     else navigate(m.menu, firstKey);
                   }}
@@ -474,10 +490,11 @@ export const AppShell: React.FC<Props> = ({ children }) => {
                         <button
                           key={s.key}
                           type="button"
-                          onClick={() => navigate(targetMenu, subVal)}
-                          style={{
-                            fontWeight: subActive ? 600 : 400,
-                            color: subActive ? 'var(--accent)' : 'var(--text)',
+                          className={subActive ? 'sub-active' : undefined}
+                          onClick={() => {
+                            setSuppressedMenu(m.menu);
+                            (document.activeElement as HTMLElement | null)?.blur?.();
+                            navigate(targetMenu, subVal);
                           }}
                         >
                           {s.label}
