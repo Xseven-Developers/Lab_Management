@@ -32,13 +32,6 @@ export const MSDSModule: React.FC = () => {
         >
           Normal Values Matrix
         </button>
-        <button
-          type="button"
-          className={`small ${activeSub === 'interpretations' ? 'primary' : ''}`}
-          onClick={() => navigate('msds', 'interpretations')}
-        >
-          3. Clinical Interpretations
-        </button>
       </div>
     </div>
   );
@@ -54,7 +47,7 @@ export const MSDSModule: React.FC = () => {
   const [editorModal, setEditorModal] = useState<{
     mode: 'create' | 'edit';
     id?: number;
-    tab: 'settings' | 'params' | 'interpretations';
+    tab: 'settings' | 'params';
     code: string;
     name: string;
     category_name: string;
@@ -569,7 +562,7 @@ export const MSDSModule: React.FC = () => {
     setEditorModal({
       mode: 'edit',
       id: d.id,
-      tab: initialTab,
+      tab: initialTab === 'settings' ? 'settings' : 'params',
       code: d.code,
       name: d.name,
       category_name: d.category || 'General',
@@ -1016,14 +1009,7 @@ export const MSDSModule: React.FC = () => {
                   className={editorModal.tab === 'params' ? 'small primary' : 'small'}
                   onClick={() => setEditorModal({ ...editorModal, tab: 'params' })}
                 >
-                  Parameters &amp; ranges ({editorModal.parameters.length})
-                </button>
-                <button
-                  type="button"
-                  className={editorModal.tab === 'interpretations' ? 'small primary' : 'small'}
-                  onClick={() => setEditorModal({ ...editorModal, tab: 'interpretations' })}
-                >
-                  Interpretations ({editorModal.interpretations.length})
+                  Parameters, Notes &amp; Interpretation ({editorModal.parameters.length})
                 </button>
                 <button type="button" className="small" onClick={() => setEditorModal(null)}>Close</button>
               </div>
@@ -1397,9 +1383,10 @@ export const MSDSModule: React.FC = () => {
                                   </div>
                                   <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
                                     <label style={{ fontSize: 12 }}>
-                                      Default parameter note
+                                      Multiple Selectable Parameter Notes (1 per line)
                                       <textarea
-                                        rows={2}
+                                        rows={3}
+                                        placeholder="Enter reusable notes (one per line) so staff can multi-select them in Test Results..."
                                         value={pr.default_note}
                                         onChange={(e) => {
                                           const next = [...editorModal.parameters];
@@ -1409,9 +1396,10 @@ export const MSDSModule: React.FC = () => {
                                       />
                                     </label>
                                     <label style={{ fontSize: 12 }}>
-                                      Default parameter interpretation
+                                      Parameter-wise Default Interpretation
                                       <textarea
-                                        rows={2}
+                                        rows={3}
+                                        placeholder="Default clinical interpretation for this specific parameter..."
                                         value={pr.default_interpretation}
                                         onChange={(e) => {
                                           const next = [...editorModal.parameters];
@@ -1420,6 +1408,73 @@ export const MSDSModule: React.FC = () => {
                                         }}
                                       />
                                     </label>
+                                  </div>
+                                  <div style={{ marginBottom: 12, padding: 8, background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)' }}>
+                                    <div className="between" style={{ marginBottom: 6 }}>
+                                      <strong style={{ fontSize: 12 }}>Parameter-wise Conditional Interpretations ({pr.name || `Param ${idx + 1}`})</strong>
+                                      <button
+                                        type="button"
+                                        className="small"
+                                        onClick={() => {
+                                          if (!pr.name.trim()) {
+                                            showToast('Enter parameter name first');
+                                            return;
+                                          }
+                                          setEditorModal({
+                                            ...editorModal,
+                                            interpretations: [
+                                              ...editorModal.interpretations,
+                                              { title: '', parameter_name: pr.name.trim(), condition_type: 'high', text: '' },
+                                            ],
+                                          });
+                                        }}
+                                      >
+                                        + Add Parameter Interpretation
+                                      </button>
+                                    </div>
+                                    {editorModal.interpretations
+                                      .map((it, origIdx) => ({ it, origIdx }))
+                                      .filter(({ it }) => it.parameter_name === pr.name.trim() && it.condition_type !== 'note')
+                                      .map(({ it, origIdx }) => (
+                                        <div key={origIdx} className="row" style={{ gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                                          <select
+                                            value={it.condition_type}
+                                            onChange={(e) => {
+                                              const next = [...editorModal.interpretations];
+                                              next[origIdx] = { ...it, condition_type: e.target.value };
+                                              setEditorModal({ ...editorModal, interpretations: next });
+                                            }}
+                                            style={{ width: 130, minHeight: 30, fontSize: 12 }}
+                                          >
+                                            <option value="high">High result</option>
+                                            <option value="low">Low result</option>
+                                            <option value="critical">Critical result</option>
+                                            <option value="manual">Selectable</option>
+                                          </select>
+                                          <input
+                                            placeholder="Parameter interpretation text..."
+                                            value={it.text}
+                                            onChange={(e) => {
+                                              const next = [...editorModal.interpretations];
+                                              next[origIdx] = { ...it, text: e.target.value };
+                                              setEditorModal({ ...editorModal, interpretations: next });
+                                            }}
+                                            style={{ flex: 1, minHeight: 30, fontSize: 12 }}
+                                          />
+                                          <button
+                                            type="button"
+                                            className="small danger"
+                                            onClick={() =>
+                                              setEditorModal({
+                                                ...editorModal,
+                                                interpretations: editorModal.interpretations.filter((_, k) => k !== origIdx),
+                                              })
+                                            }
+                                          >
+                                            Remove
+                                          </button>
+                                        </div>
+                                      ))}
                                   </div>
                                   <div style={{ background: 'var(--surface)', padding: 10, borderRadius: 8, border: '1px solid var(--border)' }}>
                                     <div className="between" style={{ marginBottom: 8 }}>
@@ -1597,73 +1652,108 @@ export const MSDSModule: React.FC = () => {
                     </tbody>
                   </table>
                 </div>
-              </div>
-            )}
 
-            {editorModal.tab === 'interpretations' && (
-              <div>
-                <div className="between" style={{ marginBottom: 12 }}>
-                  <div>
-                    <strong style={{ fontSize: 13 }}>Reusable test &amp; parameter interpretation text</strong>
-                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                      Insert approved text into a worksheet for the whole test or specific parameter.
+                {/* Test-Level Multiple Notes & Test Interpretation (AT LAST — Below All Parameters) */}
+                <div style={{ marginTop: 18, padding: 14, borderRadius: 10, border: '1px solid var(--border2)', background: 'var(--surface2)' }}>
+                  <div className="between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+                    <div>
+                      <strong style={{ fontSize: 13.5 }}>Multiple Saved Test Notes (Selectable in Test Results)</strong>
+                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                        Add multiple reusable clinical notes for this test. Technicians &amp; pathologists can tick multiple notes on the Result Entry worksheet.
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      className="small primary"
+                      onClick={() =>
+                        setEditorModal({
+                          ...editorModal,
+                          interpretations: [
+                            ...editorModal.interpretations,
+                            { title: 'Note', parameter_name: '', condition_type: 'note', text: '' },
+                          ],
+                        })
+                      }
+                    >
+                      + Add Note Option
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="small primary"
-                    onClick={() =>
-                      setEditorModal({
-                        ...editorModal,
-                        interpretations: [
-                          ...editorModal.interpretations,
-                          { title: '', parameter_name: '', condition_type: 'manual', text: '' },
-                        ],
-                      })
-                    }
-                  >
-                    + Add interpretation
-                  </button>
-                </div>
-                {editorModal.interpretations.length === 0 ? (
-                  <div style={{ padding: 18, textAlign: 'center', color: 'var(--muted)', background: 'var(--surface2)', borderRadius: 8 }}>
-                    No interpretations added yet. Click &ldquo;+ Add interpretation&rdquo; to add test or parameter-specific notes.
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    {editorModal.interpretations.map((it, iIdx) => (
-                      <div key={iIdx} style={{ padding: 12, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface2)' }}>
-                        <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr auto', gap: 8, marginBottom: 8, alignItems: 'end' }}>
-                          <label style={{ fontSize: 12 }}>
-                            Title
+                  {editorModal.interpretations.filter((x) => x.condition_type === 'note').length === 0 ? (
+                    <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 12 }}>No saved test notes yet. Click &ldquo;+ Add Note Option&rdquo; to add reusable notes.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
+                      {editorModal.interpretations
+                        .map((it, iIdx) => ({ it, iIdx }))
+                        .filter(({ it }) => it.condition_type === 'note')
+                        .map(({ it, iIdx }) => (
+                          <div key={iIdx} className="row" style={{ gap: 8 }}>
                             <input
+                              value={it.text}
+                              placeholder="Enter selectable note text (e.g. Sample hemolyzed — repeat advised)..."
+                              onChange={(e) => {
+                                const next = [...editorModal.interpretations];
+                                next[iIdx] = { ...it, text: e.target.value };
+                                setEditorModal({ ...editorModal, interpretations: next });
+                              }}
+                              style={{ flex: 1 }}
+                            />
+                            <button
+                              type="button"
+                              className="small danger"
+                              onClick={() =>
+                                setEditorModal({
+                                  ...editorModal,
+                                  interpretations: editorModal.interpretations.filter((_, i) => i !== iIdx),
+                                })
+                              }
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+
+                  <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                    <div className="between" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 13.5 }}>Test Interpretation (Printed Last — Below All Parameters)</strong>
+                        <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                          Test-wide clinical interpretation shown at the bottom after all parameters in Result Entry and Patient Reports.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={() =>
+                          setEditorModal({
+                            ...editorModal,
+                            interpretations: [
+                              ...editorModal.interpretations,
+                              { title: '', parameter_name: '', condition_type: 'always', text: '' },
+                            ],
+                          })
+                        }
+                      >
+                        + Add Test Interpretation
+                      </button>
+                    </div>
+                    {editorModal.interpretations
+                      .map((it, iIdx) => ({ it, iIdx }))
+                      .filter(({ it }) => !it.parameter_name && it.condition_type !== 'note')
+                      .map(({ it, iIdx }) => (
+                        <div key={iIdx} style={{ padding: 10, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface)', marginBottom: 8 }}>
+                          <div className="row" style={{ gap: 8, marginBottom: 6 }}>
+                            <input
+                              placeholder="Title (e.g. Clinical Comment)"
                               value={it.title}
                               onChange={(e) => {
                                 const next = [...editorModal.interpretations];
                                 next[iIdx] = { ...it, title: e.target.value };
                                 setEditorModal({ ...editorModal, interpretations: next });
                               }}
-                              placeholder="e.g. Elevated Dyslipidemia"
+                              style={{ flex: 1 }}
                             />
-                          </label>
-                          <label style={{ fontSize: 12 }}>
-                            Parameter Scope
-                            <select
-                              value={it.parameter_name}
-                              onChange={(e) => {
-                                const next = [...editorModal.interpretations];
-                                next[iIdx] = { ...it, parameter_name: e.target.value };
-                                setEditorModal({ ...editorModal, interpretations: next });
-                              }}
-                            >
-                              <option value="">Whole Test (General)</option>
-                              {editorModal.parameters.filter((p) => p.name.trim()).map((p, pi) => (
-                                <option key={pi} value={p.name}>{p.name}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <label style={{ fontSize: 12 }}>
-                            Suggested use
                             <select
                               value={it.condition_type}
                               onChange={(e) => {
@@ -1671,45 +1761,42 @@ export const MSDSModule: React.FC = () => {
                                 next[iIdx] = { ...it, condition_type: e.target.value };
                                 setEditorModal({ ...editorModal, interpretations: next });
                               }}
+                              style={{ width: 160 }}
                             >
-                              <option value="manual">Manual selection</option>
-                              <option value="always">General note</option>
-                              <option value="high">High result</option>
-                              <option value="low">Low result</option>
-                              <option value="critical">Critical result</option>
+                              <option value="always">Always / End of Test</option>
+                              <option value="manual">Manual Selection</option>
+                              <option value="high">High Result</option>
+                              <option value="low">Low Result</option>
+                              <option value="critical">Critical Result</option>
                             </select>
-                          </label>
-                          <button
-                            type="button"
-                            className="small danger"
-                            onClick={() =>
-                              setEditorModal({
-                                ...editorModal,
-                                interpretations: editorModal.interpretations.filter((_, i) => i !== iIdx),
-                              })
-                            }
-                          >
-                            Remove interpretation
-                          </button>
-                        </div>
-                        <label style={{ fontSize: 12 }}>
-                          Interpretation text *
+                            <button
+                              type="button"
+                              className="small danger"
+                              onClick={() =>
+                                setEditorModal({
+                                  ...editorModal,
+                                  interpretations: editorModal.interpretations.filter((_, i) => i !== iIdx),
+                                })
+                              }
+                            >
+                              Remove
+                            </button>
+                          </div>
                           <textarea
                             rows={2}
+                            placeholder="Test interpretation printed after parameter results..."
                             value={it.text}
                             onChange={(e) => {
                               const next = [...editorModal.interpretations];
                               next[iIdx] = { ...it, text: e.target.value };
                               setEditorModal({ ...editorModal, interpretations: next });
                             }}
-                            placeholder="Enter clinical interpretation text..."
                             style={{ width: '100%' }}
                           />
-                        </label>
-                      </div>
-                    ))}
+                        </div>
+                      ))}
                   </div>
-                )}
+                </div>
               </div>
             )}
 

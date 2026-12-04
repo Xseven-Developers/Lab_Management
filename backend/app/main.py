@@ -63,6 +63,8 @@ def on_startup():
             "ALTER TABLE purchase_orders ADD COLUMN other_charges NUMERIC(12,2) DEFAULT 0",
             "ALTER TABLE purchase_order_items ADD COLUMN received_qty NUMERIC(12,2) DEFAULT 0",
             "ALTER TABLE stock_items ADD COLUMN unit_price NUMERIC(12,2) DEFAULT 0",
+            "ALTER TABLE registration_tests ADD COLUMN test_interpretation TEXT",
+            "ALTER TABLE registration_tests ADD COLUMN selected_notes_json TEXT",
         ):
             try:
                 conn.execute(text(stmt))

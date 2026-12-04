@@ -35,6 +35,8 @@ export const DashboardPage: React.FC = () => {
   const [showNewReg, setShowNewReg] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hoveredBar, setHoveredBar] = useState<number | null>(null);
+  const [trendMetric, setTrendMetric] = useState<'revenue' | 'registrations'>('revenue');
+  const [notifFilter, setNotifFilter] = useState<string>('all');
 
   // Card customization settings (persisted in localStorage)
   const [showCardSettings, setShowCardSettings] = useState(false);
@@ -85,9 +87,11 @@ export const DashboardPage: React.FC = () => {
 
   const displayedCards = allCards.filter((c) => visibleCards.includes(c.key)).slice(0, cardLimit);
 
-  // Smooth SVG Area / Line Chart ("Revenue Trend")
+  // Smooth SVG Area / Line Chart ("Business Growth Trend")
   const trendPts: any[] = data.trend || [];
-  const maxRev = Math.max(1000, ...trendPts.map((t) => t.revenue || 0));
+  const maxMetric = trendMetric === 'revenue'
+    ? Math.max(1000, ...trendPts.map((t) => t.revenue || 0))
+    : Math.max(5, ...trendPts.map((t) => t.registrations || 0));
   const svgW = 560;
   const svgH = 210;
   const padL = 44;
@@ -98,8 +102,9 @@ export const DashboardPage: React.FC = () => {
   const chartH = svgH - padT - padB;
 
   const coords = trendPts.map((t, i) => {
+    const val = trendMetric === 'revenue' ? (t.revenue || 0) : (t.registrations || 0);
     const x = trendPts.length > 1 ? padL + (i / (trendPts.length - 1)) * chartW : padL + chartW / 2;
-    const y = padT + chartH - ((t.revenue || 0) / maxRev) * chartH;
+    const y = padT + chartH - (val / maxMetric) * chartH;
     return { x, y, ...t };
   });
   const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
@@ -107,8 +112,8 @@ export const DashboardPage: React.FC = () => {
     ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(padT + chartH).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padT + chartH).toFixed(1)} Z`
     : '';
   const activePt = hoveredIdx !== null ? coords[hoveredIdx] : coords[Math.floor(coords.length / 2)];
-  const firstRev = coords.length > 0 ? (coords[0].revenue || 0) : 0;
-  const lastRev = coords.length > 0 ? (coords[coords.length - 1].revenue || 0) : 0;
+  const firstRev = coords.length > 0 ? (trendMetric === 'revenue' ? (coords[0].revenue || 0) : (coords[0].registrations || 0)) : 0;
+  const lastRev = coords.length > 0 ? (trendMetric === 'revenue' ? (coords[coords.length - 1].revenue || 0) : (coords[coords.length - 1].registrations || 0)) : 0;
   const overallUp = lastRev >= firstRev;
   const growthColor = 'var(--accent)';
 
@@ -226,9 +231,12 @@ export const DashboardPage: React.FC = () => {
                 {overallUp ? '▲ Growth' : '▼ Decrease'}
               </span>
             </div>
-            <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-              {period === 'today' ? 'Today' : period === 'week' ? 'Last 7 Days' : period === 'month' ? 'Last 12 Days' : `${dateFrom} → ${dateTo}`}
-            </span>
+            <div className="row" style={{ gap: 6 }}>
+              <div className="seg">
+                <button type="button" className={trendMetric === 'revenue' ? 'active' : ''} style={{ minHeight: 24, fontSize: 11, padding: '0 8px' }} onClick={() => setTrendMetric('revenue')}>Revenue</button>
+                <button type="button" className={trendMetric === 'registrations' ? 'active' : ''} style={{ minHeight: 24, fontSize: 11, padding: '0 8px' }} onClick={() => setTrendMetric('registrations')}>Patients</button>
+              </div>
+            </div>
           </div>
           <div style={{ position: 'relative' }}>
             {activePt && (
@@ -263,8 +271,8 @@ export const DashboardPage: React.FC = () => {
               </defs>
               {[0, 0.25, 0.5, 0.75, 1].map((f) => {
                 const gy = padT + chartH - f * chartH;
-                const val = Math.round(maxRev * f);
-                const lbl = val >= 1000 ? `${Math.round(val / 1000)}k` : String(val);
+                const val = Math.round(maxMetric * f);
+                const lbl = trendMetric === 'revenue' && val >= 1000 ? `${Math.round(val / 1000)}k` : String(val);
                 return (
                   <g key={f}>
                     <line x1={padL} y1={gy} x2={svgW - padR} y2={gy} stroke="var(--border)" strokeWidth="1" strokeDasharray="3 3" />
@@ -402,51 +410,134 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Critical Alerts + Pending Approvals (matching screenshot cards) */}
-      <div className="grid2">
+      {/* Department Volume & Workflow Pipeline Charts */}
+      <div className="grid2" style={{ marginBottom: 16 }}>
         <div className="panel" style={{ marginBottom: 0 }}>
-          <div className="between" style={{ marginBottom: 12 }}>
-            <div className="row" style={{ gap: 8 }}>
-              <h2 style={{ margin: 0, fontSize: 15 }}>Critical Alerts</h2>
-              <span className="tag crit">{data.critical_alerts.length}</span>
-            </div>
-            <button type="button" className="small" onClick={() => navigate('results', 'critical')}>
-              View Queue
-            </button>
+          <div className="between" style={{ marginBottom: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 15 }}>Department / Test Category Volume</h2>
+            <span style={{ fontSize: 12, color: 'var(--muted)' }}>Top categories</span>
           </div>
-          {data.critical_alerts.length === 0 ? (
-            <div style={{ color: 'var(--muted)', fontSize: 13 }}>No unacknowledged critical alerts.</div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {data.critical_alerts.map((c: any) => (
-                <div
-                  key={c.id}
-                  className="between"
-                  style={{
-                    padding: '12px 14px',
-                    borderRadius: 12,
-                    border: '1px solid var(--border)',
-                    background: 'var(--surface2)',
-                  }}
-                >
-                  <div className="row" style={{ gap: 10 }}>
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>
-                        <span className="tag crit" style={{ marginRight: 6 }}>CRITICAL</span>
-                        {c.patient_name} — {c.parameter}: {c.value}
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                        {c.test_name} · {c.lab_number}
-                      </div>
+          {(() => {
+            const cats: any[] = data.category_breakdown || [];
+            const maxCat = Math.max(1, ...cats.map((c) => c.count || 0));
+            return cats.length === 0 ? (
+              <div style={{ color: 'var(--muted)', fontSize: 13 }}>No category volume in this range.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {cats.map((c) => (
+                  <div key={c.category}>
+                    <div className="between" style={{ fontSize: 12.5, marginBottom: 4 }}>
+                      <strong>{c.category}</strong>
+                      <span style={{ color: 'var(--muted)' }}>{c.count} tests · {formatMoney(c.revenue)}</span>
+                    </div>
+                    <div style={{ height: 10, borderRadius: 999, background: 'var(--surface2)', overflow: 'hidden' }}>
+                      <div style={{ width: `${Math.max(8, Math.round((c.count / maxCat) * 100))}%`, height: '100%', background: 'var(--accent)', borderRadius: 999 }} />
                     </div>
                   </div>
-                  <span className={`tag ${c.notified ? 'green' : 'crit'}`}>
-                    {c.notified ? 'Notified' : 'Pending Call'}
-                  </span>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+
+        <div className="panel" style={{ marginBottom: 0 }}>
+          <div className="between" style={{ marginBottom: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 15 }}>Workflow &amp; TAT Pipeline</h2>
+            <span style={{ fontSize: 12, color: 'var(--muted)' }}>Live sample stages</span>
+          </div>
+          {(() => {
+            const pipe: any[] = data.workflow_pipeline || [];
+            const maxStage = Math.max(1, ...pipe.map((p) => p.count || 0));
+            const shades = ['rgba(29, 78, 216, 0.45)', 'rgba(29, 78, 216, 0.65)', 'rgba(29, 78, 216, 0.82)', 'var(--accent)'];
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {pipe.map((st, idx) => (
+                  <div key={st.stage}>
+                    <div className="between" style={{ fontSize: 12.5, marginBottom: 4 }}>
+                      <strong>{st.stage}</strong>
+                      <strong style={{ color: 'var(--accent)' }}>{st.count}</strong>
+                    </div>
+                    <div style={{ height: 12, borderRadius: 999, background: 'var(--surface2)', overflow: 'hidden' }}>
+                      <div style={{ width: `${Math.max(6, Math.round((st.count / maxStage) * 100))}%`, height: '100%', background: shades[idx % shades.length], borderRadius: 999 }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+      </div>
+
+      {/* Notification Center + Pending Approvals */}
+      <div className="grid2">
+        <div className="panel" style={{ marginBottom: 0 }}>
+          {(() => {
+            const nSum = data.notifications_summary || {};
+            const allNotifs: any[] = data.notifications || [];
+            const shownNotifs = allNotifs.filter((n) => notifFilter === 'all' || n.category === notifFilter);
+            return (
+              <>
+                <div className="between" style={{ marginBottom: 8 }}>
+                  <div className="row" style={{ gap: 8 }}>
+                    <h2 style={{ margin: 0, fontSize: 15 }}>Notification Center</h2>
+                    <span className={`tag ${(nSum.critical || 0) > 0 ? 'crit' : 'blue'}`}>{nSum.total ?? allNotifs.length}</span>
+                  </div>
+                  <button type="button" className="small" onClick={() => navigate('results', 'critical')}>
+                    Open Full Center
+                  </button>
                 </div>
-              ))}
-            </div>
-          )}
+                <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginBottom: 10 }}>
+                  {[
+                    { k: 'all', l: `All (${nSum.total ?? allNotifs.length})` },
+                    { k: 'critical', l: `Critical (${nSum.critical ?? 0})` },
+                    { k: 'approval', l: `Approval (${nSum.approval ?? 0})` },
+                    { k: 'stock', l: `Stock (${nSum.stock ?? 0})` },
+                    { k: 'qc', l: `QC (${nSum.qc ?? 0})` },
+                    { k: 'tat', l: `TAT (${nSum.tat ?? 0})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.k}
+                      type="button"
+                      className={`small ${notifFilter === tab.k ? 'primary' : ''}`}
+                      style={{ minHeight: 24, fontSize: 11, padding: '0 8px' }}
+                      onClick={() => setNotifFilter(tab.k)}
+                    >
+                      {tab.l}
+                    </button>
+                  ))}
+                </div>
+                {shownNotifs.length === 0 ? (
+                  <div style={{ color: 'var(--muted)', fontSize: 13 }}>No active notifications in this category.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {shownNotifs.slice(0, 6).map((n: any) => (
+                      <div
+                        key={n.id}
+                        className="between"
+                        onClick={() => {
+                          if (n.registration_id) setSelectedRegistrationId(n.registration_id);
+                          navigate(n.target_menu || 'results', n.target_sub || 'critical');
+                        }}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          border: '1px solid var(--border)',
+                          background: 'var(--surface2)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 13 }}>{n.title}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{n.subtitle}</div>
+                        </div>
+                        <span className={`tag ${n.severity}`}>{n.status_label}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         <div className="panel" style={{ marginBottom: 0 }}>

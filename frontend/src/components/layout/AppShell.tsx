@@ -34,12 +34,22 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth > 960);
   const [isMobile, setIsMobile] = useState<boolean>(() => window.innerWidth <= 960);
   const [locations, setLocations] = useState<any[]>([]);
+  const [notifData, setNotifData] = useState<{ counts: any; items: any[] }>({ counts: {}, items: [] });
+  const [showNotifs, setShowNotifs] = useState(false);
+  const [notifCat, setNotifCat] = useState<string>('all');
 
   useEffect(() => {
     if (user?.role_code === 'super') {
       apiFetch<any[]>('/admin/locations').then(setLocations).catch(() => {});
     }
   }, [user?.id, user?.role_code]);
+
+  useEffect(() => {
+    if (!user || user.role_code === 'tadmin') return;
+    apiFetch<{ counts: any; items: any[] }>('/dashboard/notifications')
+      .then(setNotifData)
+      .catch(() => {});
+  }, [user?.id, activeMenu, activeSub]);
 
   useEffect(() => {
     const onResize = () => {
@@ -242,14 +252,126 @@ export const AppShell: React.FC<Props> = ({ children }) => {
               <option value="liquid-glass-dark">Liquid Glass Dark</option>
             </select>
           </label>
-          <button
-            type="button"
-            className="small"
-            onClick={() => navigate('results', 'critical')}
-            title="Critical Alerts"
-          >
-            <Bell size={15} />
-          </button>
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="small"
+              onClick={() => setShowNotifs((prev) => !prev)}
+              title="Notification Center"
+              style={{ position: 'relative', paddingRight: (notifData.counts?.unread || notifData.counts?.total || 0) > 0 ? 10 : undefined }}
+            >
+              <Bell size={15} />
+              {(notifData.counts?.unread || notifData.counts?.total || 0) > 0 && (
+                <span
+                  style={{
+                    background: notifData.counts?.critical > 0 ? '#dc2626' : '#1d4ed8',
+                    color: '#fff',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    lineHeight: '16px',
+                    minWidth: 16,
+                    height: 16,
+                    padding: '0 4px',
+                    borderRadius: 999,
+                    textAlign: 'center',
+                  }}
+                >
+                  {notifData.counts?.unread || notifData.counts?.total}
+                </span>
+              )}
+            </button>
+            {showNotifs && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  right: 0,
+                  width: 370,
+                  maxWidth: '92vw',
+                  maxHeight: 460,
+                  overflowY: 'auto',
+                  background: 'color-mix(in srgb, var(--surface-solid) 94%, transparent)',
+                  backdropFilter: 'blur(18px)',
+                  WebkitBackdropFilter: 'blur(18px)',
+                  border: '1px solid var(--glass-border)',
+                  borderRadius: 12,
+                  boxShadow: '0 18px 44px rgba(15, 23, 42, 0.22)',
+                  padding: 12,
+                  zIndex: 120,
+                }}
+              >
+                <div className="between" style={{ marginBottom: 8 }}>
+                  <strong style={{ fontSize: 13.5 }}>Notification Center ({notifData.counts?.total || 0})</strong>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="small primary"
+                      onClick={() => {
+                        setShowNotifs(false);
+                        navigate('results', 'critical');
+                      }}
+                    >
+                      Open Center
+                    </button>
+                    <button type="button" className="small" onClick={() => setShowNotifs(false)}>×</button>
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginBottom: 8 }}>
+                  {[
+                    { k: 'all', l: `All (${notifData.counts?.total || 0})` },
+                    { k: 'critical', l: `Critical (${notifData.counts?.critical || 0})` },
+                    { k: 'approval', l: `Approval (${notifData.counts?.approval || 0})` },
+                    { k: 'stock', l: `Stock (${notifData.counts?.stock || 0})` },
+                    { k: 'qc', l: `QC (${notifData.counts?.qc || 0})` },
+                    { k: 'tat', l: `TAT (${notifData.counts?.tat || 0})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.k}
+                      type="button"
+                      className={`small ${notifCat === tab.k ? 'primary' : ''}`}
+                      style={{ minHeight: 24, fontSize: 11, padding: '0 7px' }}
+                      onClick={() => setNotifCat(tab.k)}
+                    >
+                      {tab.l}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {(notifData.items || [])
+                    .filter((x) => notifCat === 'all' || x.category === notifCat)
+                    .slice(0, 12)
+                    .map((n) => (
+                      <div
+                        key={n.id}
+                        onClick={() => {
+                          if (n.registration_id) setSelectedRegistrationId(n.registration_id);
+                          setShowNotifs(false);
+                          navigate(n.target_menu || 'results', n.target_sub || 'critical');
+                        }}
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          background: 'var(--surface2)',
+                          border: '1px solid var(--border)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div className="between" style={{ gap: 6 }}>
+                          <strong style={{ fontSize: 12 }}>{n.title}</strong>
+                          <span className={`tag ${n.severity}`}>{n.status_label}</span>
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>{n.subtitle}</div>
+                      </div>
+                    ))}
+                  {(notifData.items || []).filter((x) => notifCat === 'all' || x.category === notifCat).length === 0 && (
+                    <div style={{ padding: 14, textAlign: 'center', fontSize: 12, color: 'var(--muted)' }}>
+                      No active alerts in this category.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
           <div style={{ textAlign: 'right', lineHeight: 1.2, paddingLeft: 4 }}>
             <div style={{ fontWeight: 600, fontSize: 12.5 }}>{user.full_name}</div>
             <div style={{ fontSize: 11, color: 'var(--muted)' }}>{user.role_name}</div>

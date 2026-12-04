@@ -392,6 +392,8 @@ class RegistrationTest(Base):
     verified_at = Column(DateTime, nullable=True)
     approved_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     approved_at = Column(DateTime, nullable=True)
+    test_interpretation = Column(Text, nullable=True)
+    selected_notes_json = Column(Text, nullable=True)
     registration = relationship("Registration", back_populates="tests")
     test = relationship("Test")
     results = relationship("Result", back_populates="registration_test", cascade="all, delete-orphan")

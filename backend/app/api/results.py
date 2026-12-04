@@ -13,7 +13,7 @@ from app.db.models import (
     User, Registration, RegistrationTest, TestParameter, Parameter,
     Result, ResultVersion, Verification, CriticalResult, Report,
     WorkflowRule, QCRun, QCLot, Sample, Patient, PrintTemplate,
-    Laboratory, LabSetting
+    Laboratory, LabSetting, Interpretation
 )
 import json
 from reportlab.lib import colors
@@ -162,6 +162,21 @@ def get_registration_results(
             from app.db.models import ReferenceRange
             all_rr = db.query(ReferenceRange).filter(ReferenceRange.parameter_id == p.id).all()
             rr = match_reference_range(all_rr, pat.gender or "All", pat.age_years)
+            param_interps = (
+                db.query(Interpretation)
+                .filter(Interpretation.lab_id == reg.lab_id, Interpretation.parameter_id == p.id)
+                .order_by(Interpretation.sort_order.asc())
+                .all()
+            )
+            param_saved_notes = [ln.strip() for ln in (p.default_note or "").splitlines() if ln.strip()]
+            for pi in param_interps:
+                if (pi.condition_type or "").lower() == "note" and pi.text and pi.text.strip() not in param_saved_notes:
+                    param_saved_notes.append(pi.text.strip())
+            param_interp_opts = [
+                {"title": pi.title or "", "condition_type": pi.condition_type, "text": pi.text}
+                for pi in param_interps
+                if (pi.condition_type or "").lower() != "note" and pi.text
+            ]
             params_out.append({
                 "parameter_id": p.id,
                 "code": p.code or f"P{tp.sort_order:02d}",
@@ -176,6 +191,8 @@ def get_registration_results(
                 "formula_expression": p.formula_expression or "",
                 "default_note": p.default_note or "",
                 "default_interpretation": p.default_interpretation or "",
+                "saved_notes": param_saved_notes,
+                "interp_options": param_interp_opts,
                 "normal_range_text": (res.normal_range_text if res and res.normal_range_text else norm_text) or "—",
                 "normal_low": float(rr.normal_low) if rr and rr.normal_low is not None else None,
                 "normal_high": float(rr.normal_high) if rr and rr.normal_high is not None else None,
@@ -242,6 +259,24 @@ def get_registration_results(
             .order_by(Verification.at.desc())
             .all()
         )
+        t_interps = (
+            db.query(Interpretation)
+            .filter(Interpretation.lab_id == reg.lab_id, Interpretation.test_id == rt.test_id, Interpretation.parameter_id.is_(None))
+            .order_by(Interpretation.sort_order.asc())
+            .all()
+        )
+        test_note_opts = [it.text.strip() for it in t_interps if (it.condition_type or "").lower() == "note" and it.text]
+        test_interp_opts = [
+            {"title": it.title or "", "condition_type": it.condition_type, "text": it.text}
+            for it in t_interps
+            if (it.condition_type or "").lower() != "note" and it.text
+        ]
+        sel_notes: list = []
+        if getattr(rt, "selected_notes_json", None):
+            try:
+                sel_notes = json.loads(rt.selected_notes_json)
+            except Exception:
+                sel_notes = []
         tests_out.append({
             "registration_test_id": rt.id,
             "test_id": rt.test_id,
@@ -252,6 +287,10 @@ def get_registration_results(
             "entered_at": rt.entered_at.isoformat() if rt.entered_at else None,
             "verified_at": rt.verified_at.isoformat() if rt.verified_at else None,
             "approved_at": rt.approved_at.isoformat() if rt.approved_at else None,
+            "test_interpretation": getattr(rt, "test_interpretation", None) or "",
+            "selected_notes": sel_notes,
+            "available_notes": test_note_opts,
+            "test_interp_options": test_interp_opts,
             "parameters": params_out,
             "history": [
                 {"action": v.action, "comment": v.comment, "at": v.at.isoformat()} for v in ver_hist
@@ -310,6 +349,8 @@ class ParamValueIn(BaseModel):
 class SaveTestResultsRequest(BaseModel):
     parameters: List[ParamValueIn]
     edit_reason: Optional[str] = None
+    test_interpretation: Optional[str] = None
+    selected_notes: Optional[List[str]] = None
 
 
 @router.put("/results/{registration_test_id}")
@@ -323,6 +364,11 @@ def save_test_results(
     rt = db.query(RegistrationTest).filter(RegistrationTest.id == registration_test_id).first()
     if not rt or rt.registration.lab_id != user.lab_id:
         raise HTTPException(status_code=404, detail="Test registration not found")
+
+    if payload.test_interpretation is not None:
+        rt.test_interpretation = payload.test_interpretation
+    if payload.selected_notes is not None:
+        rt.selected_notes_json = json.dumps([n for n in payload.selected_notes if str(n).strip()])
 
     pat = rt.registration.patient
     now = datetime.utcnow()
@@ -825,8 +871,39 @@ def _render_report_pdf_bytes(db: Session, rpt: Report, body_style: Optional[str]
                 c.drawString(405, y, str(res.normal_range_text or "—")[:18])
                 c.setFillColor(colors.HexColor("#DC2626" if res.flag else "#059669"))
                 c.drawString(505, y, str(res.flag or "Normal"))
-                y -= 14
-            y -= 8
+                y -= 13
+                if res.interpretation:
+                    c.setFont("Helvetica-Oblique", 7.5)
+                    c.setFillColor(colors.HexColor("#475569"))
+                    c.drawString(52, y, f"Note: {res.interpretation[:100]}")
+                    y -= 11
+        # Test-level Interpretation & Selected Notes always printed AT LAST below parameters
+        sel_notes_pdf = []
+        if getattr(rt, "selected_notes_json", None):
+            try:
+                sel_notes_pdf = json.loads(rt.selected_notes_json)
+            except Exception:
+                sel_notes_pdf = []
+        test_interp_pdf = (getattr(rt, "test_interpretation", None) or "").strip()
+        if sel_notes_pdf or test_interp_pdf:
+            if y < 140:
+                c.showPage()
+                draw_header_and_footer()
+                y = h - 120
+            y -= 2
+            c.setStrokeColor(colors.HexColor("#CBD5E1"))
+            c.line(44, y + 6, w - 44, y + 6)
+            if sel_notes_pdf:
+                c.setFont("Helvetica", 8)
+                c.setFillColor(colors.HexColor("#334155"))
+                c.drawString(44, y - 4, ("Notes: " + " | ".join(sel_notes_pdf))[:110])
+                y -= 12
+            if test_interp_pdf:
+                c.setFont("Helvetica-Bold", 8)
+                c.setFillColor(colors.HexColor("#1E3A8A"))
+                c.drawString(44, y - 4, f"Interpretation: {test_interp_pdf[:105]}")
+                y -= 12
+        y -= 8
 
     # Stamp result entry times just above the bottom footer
     c.setFont("Helvetica", 7.5)

@@ -224,7 +224,8 @@ export const ReportRenderer: React.FC<Props> = ({ detail, printId = 'printable-r
                       {(t.parameters || []).map((p: any) => {
                         const prevTwo = (p.history_series || []).slice(0, -1).slice(-2);
                         return (
-                        <tr key={p.parameter_id}>
+                        <React.Fragment key={p.parameter_id}>
+                        <tr>
                           <td><strong>{p.parameter_name || p.name}</strong></td>
                           <td style={{ fontWeight: p.flag ? 700 : 500, color: p.flag ? '#b91c1c' : '#0f172a' }}>
                             {p.value_text || '—'}
@@ -238,6 +239,14 @@ export const ReportRenderer: React.FC<Props> = ({ detail, printId = 'printable-r
                           <td style={{ color: '#64748b' }}>{p.unit}</td>
                           <td style={{ color: '#64748b' }}>{p.normal_range_text}</td>
                         </tr>
+                        {p.interpretation && (
+                          <tr>
+                            <td colSpan={format === 'Thermal' ? 4 : 6} style={{ fontSize: 11, color: '#475569', paddingTop: 2, paddingBottom: 6, borderBottom: '1px dashed #e2e8f0' }}>
+                              <em>{p.interpretation}</em>
+                            </td>
+                          </tr>
+                        )}
+                        </React.Fragment>
                         );
                       })}
                     </tbody>
@@ -410,6 +419,27 @@ export const ReportRenderer: React.FC<Props> = ({ detail, printId = 'printable-r
                         </div>
                       );
                     })}
+                  </div>
+                )}
+
+                {/* Test-Level Selected Notes & Test Interpretation ALWAYS printed AT LAST below all parameters */}
+                {((Array.isArray(t.selected_notes) && t.selected_notes.length > 0) || t.test_interpretation) && (
+                  <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px dashed #cbd5e1', fontSize: 12, color: '#1e293b' }}>
+                    {Array.isArray(t.selected_notes) && t.selected_notes.length > 0 && (
+                      <div style={{ marginBottom: t.test_interpretation ? 4 : 0 }}>
+                        <strong style={{ color: '#334155' }}>Notes:</strong>
+                        <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                          {t.selected_notes.map((nTxt: string, nIdx: number) => (
+                            <li key={nIdx} style={{ marginBottom: 2 }}>{nTxt}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {t.test_interpretation && (
+                      <div style={{ marginTop: 4, whiteSpace: 'pre-line' }}>
+                        <strong style={{ color: '#1e3a8a' }}>Interpretation:</strong> {t.test_interpretation}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

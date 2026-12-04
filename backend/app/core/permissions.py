@@ -36,7 +36,7 @@ MENU_CATALOG: List[Dict] = [
         "label": "Test Results",
         "submenus": [
             {"key": "entry", "label": "Result Entry"},
-            {"key": "critical", "label": "Critical Values"},
+            {"key": "critical", "label": "Notification Center"},
             {"key": "patient-reports", "label": "Patient Reports"},
         ],
     },

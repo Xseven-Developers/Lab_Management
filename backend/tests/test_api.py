@@ -976,6 +976,35 @@ def test_master_catalog_ranges_administrator_label_and_six_doctor_pdf(client: Te
     g_me3 = client.get("/api/v1/auth/me", headers=gh).json()
     assert g_me3["actions"]["change_cc"] is False
 
+    # 6. Notification Center + Dashboard Category/Workflow Charts + Multi-Select Notes & Test-End Interpretation
+    notif_res = client.get("/api/v1/dashboard/notifications", headers=sh)
+    assert notif_res.status_code == 200
+    njson = notif_res.json()
+    assert "counts" in njson and "items" in njson
+    dash_full = client.get("/api/v1/dashboard/overview?period=week", headers=sh).json()
+    assert "category_breakdown" in dash_full and "workflow_pipeline" in dash_full and "notifications_summary" in dash_full
+
+    wl = client.get("/api/v1/worklist?status=All", headers=sh).json()
+    if wl:
+        rdet = client.get(f"/api/v1/results/{wl[0]['registration_id']}", headers=sh).json()
+        rt0 = rdet["tests"][0]
+        if rt0.get("parameters"):
+            p0 = rt0["parameters"][0]
+            save_r = client.put(
+                f"/api/v1/results/{rt0['registration_test_id']}",
+                headers=sh,
+                json={
+                    "parameters": [{"parameter_id": p0["parameter_id"], "value_text": p0.get("value_text") or "12", "interpretation": "Param-wise note"}],
+                    "selected_notes": ["Sample hemolyzed", "Correlate clinically"],
+                    "test_interpretation": "Final test interpretation printed at last.",
+                },
+            )
+            assert save_r.status_code == 200
+            rdet2 = client.get(f"/api/v1/results/{wl[0]['registration_id']}", headers=sh).json()
+            rt_saved = next(x for x in rdet2["tests"] if x["registration_test_id"] == rt0["registration_test_id"])
+            assert rt_saved["selected_notes"] == ["Sample hemolyzed", "Correlate clinically"]
+            assert rt_saved["test_interpretation"] == "Final test interpretation printed at last."
+
 
 
 

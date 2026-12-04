@@ -3064,32 +3064,32 @@ export const AdminModule: React.FC = () => {
           </button>
         </div>
 
-        {/* 3 Prominent Test Settings Navigation Cards */}
-        <div className="grid3" style={{ gap: 14, marginBottom: 16 }}>
+        {/* 2 Unified Test Settings Navigation Cards */}
+        <div className="grid2" style={{ gap: 14, marginBottom: 16 }}>
           <div
             className="panel"
             style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid var(--accent)' }}
             onClick={() => navigate('msds', 'tests')}
           >
             <div className="between" style={{ marginBottom: 6 }}>
-              <strong style={{ fontSize: 15 }}>1. Test Catalog &amp; Rates</strong>
+              <strong style={{ fontSize: 15 }}>1. Test Catalog, Parameter Interpretations &amp; Notes</strong>
               <span className="tag blue">Open →</span>
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-              Add/edit lab tests, categories, TAT hours, base rates, report templates &amp; Excel import/export.
+              Edit tests, parameter-wise interpretations, multiple selectable notes, test-end interpretations, TAT &amp; rates.
             </div>
           </div>
           <div
             className="panel"
-            style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid #0ea5e9' }}
+            style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid var(--accent)' }}
             onClick={() => navigate('msds', 'parameters')}
           >
             <div className="between" style={{ marginBottom: 6 }}>
-              <strong style={{ fontSize: 15 }}>2. Parameters &amp; Normal Values</strong>
+              <strong style={{ fontSize: 15 }}>2. Parameters &amp; Normal Values Matrix</strong>
               <span className="tag blue">Open →</span>
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-              Configure test parameters, formulas, units, age/sex reference ranges &amp; critical H/L limits.
+              Configure parameters, formulas, units, age/sex reference ranges &amp; critical H/L limits.
             </div>
             <div style={{ marginTop: 8 }}>
               <button
@@ -3102,19 +3102,6 @@ export const AdminModule: React.FC = () => {
               >
                 Open Normal Values Matrix
               </button>
-            </div>
-          </div>
-          <div
-            className="panel"
-            style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid #10b981' }}
-            onClick={() => navigate('msds', 'interpretations')}
-          >
-            <div className="between" style={{ marginBottom: 6 }}>
-              <strong style={{ fontSize: 15 }}>3. Clinical Interpretations</strong>
-              <span className="tag green">Open →</span>
-            </div>
-            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-              Manage condition-based clinical interpretation remarks &amp; report footer notes.
             </div>
           </div>
         </div>
