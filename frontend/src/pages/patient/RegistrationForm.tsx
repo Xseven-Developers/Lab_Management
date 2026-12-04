@@ -71,7 +71,11 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
   const [nextMR, setNextMR] = useState('MR-Current');
   const [nextLab, setNextLab] = useState('LAB-Current');
   const [locations, setLocations] = useState<any[]>([]);
-  const [regLocationId, setRegLocationId] = useState<string>(user?.location_id ? String(user.location_id) : '');
+  const [regLocationId, setRegLocationId] = useState<string>(
+    initialEditData?.registrations?.[0]?.location_id
+      ? String(initialEditData.registrations[0].location_id)
+      : (user?.location_id ? String(user.location_id) : '')
+  );
 
   useEffect(() => {
     if (inModal) {
@@ -107,7 +111,9 @@ export const RegistrationForm: React.FC<Props> = ({ onSuccess, onCancel, initial
       setPanels(p);
       setPackages(pkgs || []);
       setLocations(locs || []);
-      if (user?.location_id) {
+      if (initialEditData?.registrations?.[0]?.location_id) {
+        setRegLocationId(String(initialEditData.registrations[0].location_id));
+      } else if (user?.location_id && !user?.actions?.change_cc) {
         setRegLocationId(String(user.location_id));
       } else if (!regLocationId && locs && locs.length > 0) {
         const defLoc = locs.find((l: any) => l.is_main) || locs[0];

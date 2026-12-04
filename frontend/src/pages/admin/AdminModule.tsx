@@ -62,6 +62,7 @@ export const AdminModule: React.FC = () => {
   const [lockedUserCC, setLockedUserCC] = useState<{ id: number; name: string } | null>(null);
   const [newRuleModal, setNewRuleModal] = useState<{ label: string } | null>(null);
   const [securityModal, setSecurityModal] = useState<{ id: number; name: string; amount: string } | null>(null);
+  const [ccControlsModal, setCcControlsModal] = useState<{ id: number; name: string; controls: any } | null>(null);
   const [resetPassModal, setResetPassModal] = useState<{ id: number; username: string; password: string } | null>(null);
   const [auditRole, setAuditRole] = useState('');
   const [auditUser, setAuditUser] = useState('');
@@ -439,6 +440,7 @@ export const AdminModule: React.FC = () => {
                   });
                   const fresh = await apiFetch('/admin/roles');
                   setRolesData(fresh);
+                  await useAppStore.getState().loadMe();
                   showToast('Role permissions saved');
                 }}
               >
@@ -2835,6 +2837,38 @@ export const AdminModule: React.FC = () => {
                             </div>
                           ))}
                         </div>
+                        <div style={{ marginTop: 12, padding: 12, border: '1px solid var(--border)', borderRadius: 10 }}>
+                          <strong style={{ fontSize: 12.5, display: 'block', marginBottom: 8 }}>Action &amp; Feature Controls ({labSelectedRole.name})</strong>
+                          <div className="row" style={{ gap: 14, flexWrap: 'wrap' }}>
+                            {[
+                              { key: 'change_cc', label: 'Change CC on Registration' },
+                              { key: 'add_payment', label: 'Add Payment' },
+                              { key: 'edit_payment', label: 'Edit Payment' },
+                              { key: 'delete_payment', label: 'Delete Payment' },
+                              { key: 'edit_result', label: 'Edit Results' },
+                              { key: 'verify_result', label: 'Verify Results' },
+                              { key: 'approve_report', label: 'Approve Reports' },
+                              { key: 'print_report', label: 'Print Reports' },
+                              { key: 'export_excel', label: 'Export Excel' },
+                            ].map((act) => (
+                              <label key={act.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(labSelectedRole.actions?.[act.key])}
+                                  onChange={(e) => {
+                                    const nextRole = {
+                                      ...labSelectedRole,
+                                      actions: { ...(labSelectedRole.actions || {}), [act.key]: e.target.checked },
+                                    };
+                                    setLabSelectedRole(nextRole);
+                                    setLabRolesData({ ...labRolesData, roles: labRolesData.roles.map((r) => (r.id === nextRole.id ? nextRole : r)) });
+                                  }}
+                                />
+                                {act.label}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
                       </div>
                     );
                   })()}
@@ -3583,6 +3617,7 @@ export const AdminModule: React.FC = () => {
                         body: JSON.stringify({ allow_cc_change: e.target.checked }),
                       });
                       showToast(`CC Change at Registration ${e.target.checked ? 'enabled' : 'locked'} for ${l.name}`);
+                      await useAppStore.getState().loadMe();
                       loadCentersAndUsers();
                     }}
                   />
@@ -3602,6 +3637,30 @@ export const AdminModule: React.FC = () => {
                   >
                     + Create CC Login
                   </button>
+                  {user?.role_code === 'super' && !user?.location_id && (
+                    <button
+                      type="button"
+                      className="small"
+                      onClick={() =>
+                        setCcControlsModal({
+                          id: l.id,
+                          name: l.name,
+                          controls: {
+                            can_receive_payments: true,
+                            can_give_discount: true,
+                            can_refund: false,
+                            can_edit_patient: true,
+                            can_view_reports: true,
+                            can_print_reports: true,
+                            max_discount_pct: 100,
+                            ...(l.controls || {}),
+                          },
+                        })
+                      }
+                    >
+                      CC Controls
+                    </button>
+                  )}
                   {!l.is_main && (
                     <button
                       type="button"
@@ -3694,8 +3753,17 @@ export const AdminModule: React.FC = () => {
                     {(u.full_name || u.username || 'U').slice(0, 2).toUpperCase()}
                   </div>
                   <div>
-                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>{u.full_name}</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}><code>@{u.username}</code> · {formatDateTime(u.last_login_at)}</div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {u.full_name}
+                      {u.is_current_user ? (
+                        <span className="tag blue" style={{ fontSize: 11 }}>● Logged In (You)</span>
+                      ) : u.is_online ? (
+                        <span className="tag green" style={{ fontSize: 11 }}>● Online</span>
+                      ) : null}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                      <code>@{u.username}</code> · {u.last_login_at ? `Last seen ${formatDateTime(u.last_login_at)}` : 'Never logged in'}
+                    </div>
                   </div>
                 </div>
                 <span className={`tag ${u.is_active ? 'green' : 'crit'}`}>{u.is_active ? 'Active' : 'Inactive'}</span>
@@ -3906,6 +3974,78 @@ export const AdminModule: React.FC = () => {
                 <button type="submit" className="primary">Save Security</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {ccControlsModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 480 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>CC Controls — {ccControlsModal.name}</h2>
+              <button type="button" className="small" onClick={() => setCcControlsModal(null)}>Close</button>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 12 }}>
+              Control payment permissions, discounts, refunds, patient record edits, and report access for this Collection Center.
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {[
+                { key: 'can_receive_payments', label: 'Allow Receiving Patient Payments at this CC' },
+                { key: 'can_give_discount', label: 'Allow Giving Discounts at Registration' },
+                { key: 'can_refund', label: 'Allow Refunds & Payment Deletions' },
+                { key: 'can_edit_patient', label: 'Allow Editing Own CC Patient Records' },
+                { key: 'can_view_reports', label: 'Allow Viewing Own CC Reports' },
+                { key: 'can_print_reports', label: 'Allow Printing Own CC Reports' },
+              ].map((item) => (
+                <label key={item.key} className="row" style={{ gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ccControlsModal.controls?.[item.key])}
+                    onChange={(e) =>
+                      setCcControlsModal({
+                        ...ccControlsModal,
+                        controls: { ...ccControlsModal.controls, [item.key]: e.target.checked },
+                      })
+                    }
+                  />
+                  <span>{item.label}</span>
+                </label>
+              ))}
+              <label style={{ fontSize: 12.5, marginTop: 4 }}>
+                Max Discount % Allowed for this CC
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={ccControlsModal.controls?.max_discount_pct ?? 100}
+                  onChange={(e) =>
+                    setCcControlsModal({
+                      ...ccControlsModal,
+                      controls: { ...ccControlsModal.controls, max_discount_pct: Math.min(100, Math.max(0, Number(e.target.value) || 0)) },
+                    })
+                  }
+                  style={{ width: '100%', marginTop: 4 }}
+                />
+              </label>
+            </div>
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+              <button type="button" onClick={() => setCcControlsModal(null)}>Cancel</button>
+              <button
+                type="button"
+                className="primary"
+                onClick={async () => {
+                  await apiFetch(`/admin/locations/${ccControlsModal.id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ controls: ccControlsModal.controls }),
+                  });
+                  showToast(`Saved payment & record controls for ${ccControlsModal.name}`);
+                  setCcControlsModal(null);
+                  loadCentersAndUsers();
+                }}
+              >
+                Save CC Controls
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -775,6 +775,15 @@ def update_registration(reg_id: int, payload: RegistrationCreateRequest, user: U
     reg.priority = payload.priority
     reg.collection_type = payload.collection_type
 
+    from app.core.permissions import get_user_actions
+    if get_user_actions(db, user).get("change_cc", False) and payload.location_id:
+        reg.location_id = payload.location_id
+        for smp in db.query(Sample).filter(Sample.registration_id == reg.id).all():
+            smp.location_id = payload.location_id
+        inv_loc = db.query(Invoice).filter(Invoice.registration_id == reg.id).first()
+        if inv_loc:
+            inv_loc.location_id = payload.location_id
+
     # Sync newly added tests cleanly
     existing_rt_map = {rt.test_id: rt for rt in reg.tests}
     new_tid_set = set(payload.test_ids)

@@ -40,8 +40,20 @@ def list_locations(user: User = Depends(get_current_user), db: Session = Depends
     cc_settings = {
         s.setting_key: s.setting_value
         for s in db.query(LabSetting)
-        .filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key.like("cc_allow_change_%"))
+        .filter(
+            LabSetting.lab_id == user.lab_id,
+            (LabSetting.setting_key.like("cc_allow_change_%")) | (LabSetting.setting_key.like("cc_controls_%")),
+        )
         .all()
+    }
+    default_cc_controls = {
+        "can_receive_payments": True,
+        "can_give_discount": True,
+        "can_refund": False,
+        "can_edit_patient": True,
+        "can_view_reports": True,
+        "can_print_reports": True,
+        "max_discount_pct": 100,
     }
     out = []
     for l in locs:
@@ -49,6 +61,12 @@ def list_locations(user: User = Depends(get_current_user), db: Session = Depends
             float(inv.balance)
             for inv in db.query(Invoice).filter(Invoice.lab_id == user.lab_id, Invoice.location_id == l.id).all()
         )
+        ctrls = dict(default_cc_controls)
+        if cc_settings.get(f"cc_controls_{l.id}"):
+            try:
+                ctrls.update(json.loads(cc_settings[f"cc_controls_{l.id}"]))
+            except Exception:
+                pass
         out.append({
             "id": l.id,
             "name": l.name,
@@ -60,6 +78,7 @@ def list_locations(user: User = Depends(get_current_user), db: Session = Depends
             "security_amount": float(l.security_amount) if l.security_amount is not None else None,
             "outstanding": outstanding,
             "allow_cc_change": cc_settings.get(f"cc_allow_change_{l.id}") == "1",
+            "controls": ctrls,
         })
     return out
 
@@ -69,6 +88,7 @@ class LocationSecurityUpdate(BaseModel):
     is_active: Optional[bool] = None
     payment_type: Optional[str] = None
     allow_cc_change: Optional[bool] = None
+    controls: Optional[dict] = None
 
 
 @router.patch("/locations/{location_id}")
@@ -96,9 +116,17 @@ def update_location_security(
             db.add(LabSetting(lab_id=user.lab_id, setting_key=skey, setting_value=sval))
         else:
             row.setting_value = sval
+    if payload.controls is not None:
+        ckey = f"cc_controls_{loc.id}"
+        crow = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == ckey).first()
+        cval = json.dumps(payload.controls)
+        if not crow:
+            db.add(LabSetting(lab_id=user.lab_id, setting_key=ckey, setting_value=cval))
+        else:
+            crow.setting_value = cval
     write_audit(db, user, "UPDATE_LOCATION_SECURITY", "location", loc.code, new_value=f"payment_type={loc.payment_type}, security={loc.security_amount}, active={loc.is_active}, allow_cc_change={payload.allow_cc_change}")
     db.commit()
-    return {"id": loc.id, "security_amount": float(loc.security_amount) if loc.security_amount is not None else None, "is_active": loc.is_active, "allow_cc_change": payload.allow_cc_change}
+    return {"id": loc.id, "security_amount": float(loc.security_amount) if loc.security_amount is not None else None, "is_active": loc.is_active, "allow_cc_change": payload.allow_cc_change, "controls": payload.controls}
 
 
 class LocationCreate(BaseModel):
@@ -140,6 +168,7 @@ def list_users(user: User = Depends(get_current_user), db: Session = Depends(get
                 cp = json.loads(u.custom_permissions_json)
             except Exception:
                 pass
+        is_online = bool(u.last_login_at and (datetime.utcnow() - u.last_login_at).total_seconds() < 900)
         out.append({
             "id": u.id,
             "username": u.username,
@@ -152,6 +181,8 @@ def list_users(user: User = Depends(get_current_user), db: Session = Depends(get
             "is_active": u.is_active,
             "custom_permissions": cp,
             "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
+            "is_online": is_online,
+            "is_current_user": u.id == user.id,
         })
     return out
 
@@ -1250,6 +1281,8 @@ def platform_reset_password(target_user_id: int, payload: ResetPasswordIn, user:
 @router.get("/platform/laboratories/{lab_id}/roles")
 def list_platform_lab_roles(lab_id: int, user: User = Depends(require_tadmin), db: Session = Depends(get_db)):
     roles = db.query(Role).filter(Role.lab_id == lab_id).all()
+    super_cust = db.query(LabSetting).filter(LabSetting.lab_id == lab_id, LabSetting.setting_key == "super_role_customized").first()
+    super_acts_row = db.query(LabSetting).filter(LabSetting.lab_id == lab_id, LabSetting.setting_key == "super_actions_json").first()
     out = []
     for r in roles:
         perms = db.query(RolePermission).filter(RolePermission.role_id == r.id, RolePermission.allowed == True).all()
@@ -1260,6 +1293,15 @@ def list_platform_lab_roles(lab_id: int, user: User = Depends(require_tadmin), d
                 actions[p.action] = True
             else:
                 menu_map.setdefault(p.menu_key, []).append(p.submenu_key)
+        if r.code == "super" and not (super_cust and super_cust.setting_value == "true"):
+            for m in MENU_CATALOG:
+                menu_map[m["menu"]] = [s["key"] for s in m["submenus"] if not (m["menu"] == "admin" and s["key"] == "tadmin")]
+            actions = {k: True for k in ("add_payment", "edit_payment", "delete_payment", "edit_result", "verify_result", "approve_report", "return_result", "export_excel", "print_report", "change_cc")}
+        elif r.code == "super" and super_acts_row and super_acts_row.setting_value:
+            try:
+                actions.update(json.loads(super_acts_row.setting_value))
+            except Exception:
+                pass
         out.append({"id": r.id, "name": r.name, "code": r.code, "permissions": menu_map, "actions": actions})
     return {"roles": out, "catalog": MENU_CATALOG}
 
@@ -1276,6 +1318,14 @@ def update_platform_lab_role_perms(lab_id: int, role_id: int, payload: RolePermi
     for act_key, allowed in payload.actions.items():
         if allowed:
             db.add(RolePermission(role_id=role.id, menu_key="_actions", submenu_key="_actions", action=act_key, allowed=True))
+    if role.code == "super":
+        for sk, sv in [("super_role_customized", "true"), ("super_actions_json", json.dumps(payload.actions or {}))]:
+            srow = db.query(LabSetting).filter(LabSetting.lab_id == lab_id, LabSetting.setting_key == sk).first()
+            if not srow:
+                db.add(LabSetting(lab_id=lab_id, setting_key=sk, setting_value=sv, is_locked=True))
+            else:
+                srow.setting_value = sv
+                srow.is_locked = True
     write_audit(db, user, "PLATFORM_UPDATE_ROLE_PERMS", "role", f"lab={lab_id}:{role.name}")
     db.commit()
     return {"updated": True}

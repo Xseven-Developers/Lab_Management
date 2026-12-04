@@ -978,3 +978,26 @@ class PHCComplianceItem(Base):
     evidence_note = Column(Text, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     __table_args__ = (UniqueConstraint("lab_id", "standard_code", name="uq_phc_item"),)
+
+
+class GeneratedBill(Base):
+    __tablename__ = "generated_bills"
+    id = Column(Integer, primary_key=True)
+    lab_id = Column(Integer, ForeignKey("laboratories.id", ondelete="CASCADE"), nullable=False, index=True)
+    bill_number = Column(String(40), nullable=False, index=True)
+    bill_type = Column(String(20), nullable=False, index=True)  # cc | doctor
+    target_id = Column(Integer, nullable=False, index=True)
+    target_name = Column(String(160), nullable=False)
+    date_from = Column(String(20), nullable=False)
+    date_to = Column(String(20), nullable=False)
+    due_date = Column(String(20), nullable=True)
+    patient_count = Column(Integer, nullable=False, default=0)
+    gross_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    discount_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    net_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    paid_amount = Column(Numeric(12, 2), nullable=False, default=0)
+    balance_due = Column(Numeric(12, 2), nullable=False, default=0)
+    status = Column(String(30), nullable=False, default="Generated")  # Generated | Sent | Partial | Paid
+    sent_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    items_json = Column(Text, nullable=True)  # JSON snapshot of patient rows in this bill

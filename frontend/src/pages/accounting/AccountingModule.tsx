@@ -80,6 +80,10 @@ export const AccountingModule: React.FC = () => {
   const [corpPayModal, setCorpPayModal] = useState<{ id: number; name: string; balance: number; amount: string } | null>(null);
   const [receiveInvModal, setReceiveInvModal] = useState<{ id: number; invoice_number: string; balance: number; amount: string; method: string } | null>(null);
   const [refundInvModal, setRefundInvModal] = useState<{ id: number; invoice_number: string; paid: number } | null>(null);
+  const [generatedCCBills, setGeneratedCCBills] = useState<any[]>([]);
+  const [generatedDocBills, setGeneratedDocBills] = useState<any[]>([]);
+  const [billPatientsModal, setBillPatientsModal] = useState<any | null>(null);
+  const [payGenBillModal, setPayGenBillModal] = useState<{ id: number; bill_number: string; target_name: string; balance_due: number; amount: string; method: string } | null>(null);
 
   const actions = user?.actions || {};
 
@@ -94,6 +98,11 @@ export const AccountingModule: React.FC = () => {
 
   const loadDocPayments = () =>
     apiFetch<any[]>('/doctor-payments').then(setDocPayments).catch(() => {});
+
+  const loadGeneratedBills = () => {
+    apiFetch<any[]>('/generated-bills?bill_type=cc').then(setGeneratedCCBills).catch(() => {});
+    apiFetch<any[]>('/generated-bills?bill_type=doctor').then(setGeneratedDocBills).catch(() => {});
+  };
 
   const renderBillGenModal = () => {
     if (!billGenModal) return null;
@@ -209,7 +218,68 @@ export const AccountingModule: React.FC = () => {
             <div className="row" style={{ gap: 6 }}>
               <button type="button" className="primary" onClick={fetchBill}>Fetch Bill</button>
               {billGenModal.data && (
-                <button type="button" onClick={printBillWithOrientation}>Print Bill</button>
+                <>
+                  <button type="button" onClick={printBillWithOrientation}>Print Bill</button>
+                  {!isSummary && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const targetObj = isDoc
+                            ? docProfit.find((d) => String(d.doctor_id) === billGenModal.targetId)
+                            : ccBills.find((b) => String(b.location_id) === billGenModal.targetId);
+                          await apiFetch('/generated-bills', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              bill_type: isDoc ? 'doctor' : 'cc',
+                              target_id: Number(billGenModal.targetId),
+                              target_name: targetObj?.name || (isDoc ? 'Doctor' : 'Collection Center'),
+                              date_from: billGenModal.dateFrom,
+                              date_to: billGenModal.dateTo,
+                              due_date: billGenModal.dueDate || null,
+                              extra_discount: Number(billGenModal.extraDisc || 0),
+                              send_now: false,
+                              rows: billGenModal.data.rows || [],
+                              totals: billGenModal.data.totals || {},
+                            }),
+                          });
+                          loadGeneratedBills();
+                          showToast('Generated bill saved to ledger');
+                        }}
+                      >
+                        Save Bill
+                      </button>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={async () => {
+                          const targetObj = isDoc
+                            ? docProfit.find((d) => String(d.doctor_id) === billGenModal.targetId)
+                            : ccBills.find((b) => String(b.location_id) === billGenModal.targetId);
+                          await apiFetch('/generated-bills', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              bill_type: isDoc ? 'doctor' : 'cc',
+                              target_id: Number(billGenModal.targetId),
+                              target_name: targetObj?.name || (isDoc ? 'Doctor' : 'Collection Center'),
+                              date_from: billGenModal.dateFrom,
+                              date_to: billGenModal.dateTo,
+                              due_date: billGenModal.dueDate || null,
+                              extra_discount: Number(billGenModal.extraDisc || 0),
+                              send_now: true,
+                              rows: billGenModal.data.rows || [],
+                              totals: billGenModal.data.totals || {},
+                            }),
+                          });
+                          loadGeneratedBills();
+                          showToast(`Saved & sent bill to ${isDoc ? 'Doctor' : 'CC'}`);
+                        }}
+                      >
+                        Save &amp; Send
+                      </button>
+                    </>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -279,7 +349,8 @@ export const AccountingModule: React.FC = () => {
                       <tr style={{ background: '#f1f5f9', textAlign: 'left' }}>
                         <th style={{ padding: 5 }}>Lab #</th>
                         <th style={{ padding: 5 }}>MR #</th>
-                        <th style={{ padding: 5 }}>Patient</th>
+                        <th style={{ padding: 5 }}>Patient Details</th>
+                        {!isDoc && <th style={{ padding: 5 }}>Doctor / Type</th>}
                         <th style={{ padding: 5 }}>Tests</th>
                         <th style={{ padding: 5 }}>Gross</th>
                         <th style={{ padding: 5 }}>Disc</th>
@@ -292,7 +363,20 @@ export const AccountingModule: React.FC = () => {
                         <tr key={i} style={{ borderBottom: '1px solid #e2e8f0' }}>
                           <td style={{ padding: 5 }}>{r.lab_number}</td>
                           <td style={{ padding: 5 }}>{r.mr_number}</td>
-                          <td style={{ padding: 5 }}>{r.patient_name}</td>
+                          <td style={{ padding: 5 }}>
+                            <strong>{r.patient_name}</strong>
+                            {(r.patient_age_gender || r.patient_mobile) && (
+                              <div style={{ fontSize: 10.5, color: '#475569' }}>
+                                {r.patient_age_gender}{r.patient_mobile ? ` · ${r.patient_mobile}` : ''}
+                              </div>
+                            )}
+                          </td>
+                          {!isDoc && (
+                            <td style={{ padding: 5, fontSize: 11 }}>
+                              <div>{r.doctor_name || 'Self'}</div>
+                              <div style={{ color: '#475569', fontSize: 10.5 }}>{r.patient_type || 'Self'}</div>
+                            </td>
+                          )}
                           <td style={{ padding: 5 }}>{r.tests}</td>
                           <td style={{ padding: 5 }}>{formatMoney(r.gross)}</td>
                           <td style={{ padding: 5 }}>{formatMoney(r.discount)}</td>
@@ -340,13 +424,16 @@ export const AccountingModule: React.FC = () => {
   useEffect(() => {
     if (activeSub === 'invoices') loadInvoices();
     if (activeSub === 'payments') loadPayments();
-    if (activeSub === 'center-rates') {
-      apiFetch<any[]>('/rate-lists').then((rls) => {
-        setRateLists(rls);
-        if (rls.length > 0) selectRateList(rls[0]);
-      });
+    if (activeSub === 'center-rates' || activeSub === 'cc-bills') {
+      if (activeSub === 'center-rates') {
+        apiFetch<any[]>('/rate-lists').then((rls) => {
+          setRateLists(rls);
+          if (rls.length > 0) selectRateList(rls[0]);
+        });
+      }
       apiFetch<any[]>('/admin/locations').then(setAcctLocations).catch(() => {});
       loadCCBills();
+      loadGeneratedBills();
     }
     if (activeSub === 'doctor-rates') {
       apiFetch<any[]>('/doctors').then((d) => {
@@ -379,8 +466,12 @@ export const AccountingModule: React.FC = () => {
       apiFetch<any[]>('/doctor-profit').then(setDocProfit);
       apiFetch<any[]>('/admin/locations').then(setAcctLocations).catch(() => {});
       loadDocPayments();
+      loadGeneratedBills();
     }
-    if (activeSub === 'corporate') apiFetch<any[]>('/corporate-clients').then(setCorporate);
+    if (activeSub === 'corporate') {
+      apiFetch<any[]>('/corporate-clients').then(setCorporate);
+      loadGeneratedBills();
+    }
     if (activeSub === 'summary') {
       apiFetch<any[]>('/admin/locations').then(setAcctLocations).catch(() => {});
       apiFetch<any>('/accounting/summary').then(setSummary);
@@ -744,11 +835,17 @@ export const AccountingModule: React.FC = () => {
     );
   }
 
-  if (activeSub === 'center-rates') {
+  if (activeSub === 'center-rates' || activeSub === 'cc-bills') {
     const isMain = selectedRL?.is_default || (selectedRL?.location_name || '').toLowerCase().includes('main');
     const categories = ['All', ...Array.from(new Set(rlRates.map((r) => r.category || 'General')))];
     return (
       <div>
+        {activeSub === 'cc-bills' ? (
+          <div style={{ marginBottom: 12 }}>
+            <h1 style={{ margin: 0 }}>Collection Center (CC) Bills &amp; Payments</h1>
+            <div className="sub" style={{ marginBottom: 0 }}>Generate date-filtered CC bills, send to collection centers, view registered patients, and record payments</div>
+          </div>
+        ) : (
         <div className="between" style={{ marginBottom: 12 }}>
           <div>
             <h1 style={{ margin: 0 }}>Collection Center Rates &amp; CC Share</h1>
@@ -766,8 +863,9 @@ export const AccountingModule: React.FC = () => {
             />
           </div>
         </div>
+        )}
 
-        {selectedRL && (
+        {activeSub === 'center-rates' && selectedRL && (
           <>
             <div className="panel">
               <h3>Rate List Settings — {selectedRL.name}</h3>
@@ -1200,6 +1298,74 @@ export const AccountingModule: React.FC = () => {
                     <td>{p.description}</td>
                     <td className="num-col"><strong>{formatMoney(p.amount)}</strong></td>
                     <td>{formatDateTime(p.paid_at)}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+          <h4 style={{ marginTop: 18, marginBottom: 8 }}>Generated CC Bills History ({generatedCCBills.length} bills)</h4>
+          <table>
+            <thead>
+              <tr>
+                <th>Bill #</th>
+                <th>Collection Center</th>
+                <th>Period</th>
+                <th className="num-col">Patients</th>
+                <th className="num-col">Net Bill</th>
+                <th className="num-col">Paid</th>
+                <th className="num-col">Balance</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {generatedCCBills.length === 0 ? (
+                <tr><td colSpan={9} style={{ color: 'var(--muted)' }}>No CC bills saved yet. Use "Generate / Print CC Bill" and click "Save Bill" or "Save &amp; Send".</td></tr>
+              ) : (
+                generatedCCBills.map((gb) => (
+                  <tr key={gb.id}>
+                    <td><strong>{gb.bill_number}</strong></td>
+                    <td>{gb.target_name}</td>
+                    <td style={{ fontSize: 12 }}>{gb.date_from} → {gb.date_to}</td>
+                    <td className="num-col">
+                      <button type="button" className="small" onClick={() => setBillPatientsModal(gb)}>
+                        {gb.patient_count} Patients
+                      </button>
+                    </td>
+                    <td className="num-col">{formatMoney(gb.net_amount)}</td>
+                    <td className="num-col">{formatMoney(gb.paid_amount)}</td>
+                    <td className="num-col"><strong>{formatMoney(gb.balance_due)}</strong></td>
+                    <td>
+                      <span className={`tag ${gb.status === 'Paid' ? 'green' : gb.status === 'Sent' ? 'blue' : gb.status === 'Partial' ? 'amber' : 'grey'}`}>
+                        {gb.status}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="row" style={{ gap: 6 }}>
+                        {gb.status === 'Generated' && (
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={async () => {
+                              await apiFetch(`/generated-bills/${gb.id}/send`, { method: 'POST' });
+                              loadGeneratedBills();
+                              showToast(`Sent ${gb.bill_number} to ${gb.target_name}`);
+                            }}
+                          >
+                            Send to CC
+                          </button>
+                        )}
+                        {gb.balance_due > 0 && (
+                          <button
+                            type="button"
+                            className="small primary"
+                            onClick={() => setPayGenBillModal({ id: gb.id, bill_number: gb.bill_number, target_name: gb.target_name, balance_due: gb.balance_due, amount: String(gb.balance_due), method: 'Bank Transfer' })}
+                          >
+                            Record Pay
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))
               )}
@@ -1989,6 +2155,79 @@ export const AccountingModule: React.FC = () => {
             </tbody>
           </table>
         </div>
+        <div className="panel" style={{ marginTop: 16 }}>
+          <div className="between" style={{ marginBottom: 8 }}>
+            <h3 style={{ margin: 0 }}>Generated Doctor Bills History</h3>
+            <span className="pill">{generatedDocBills.length} bills</span>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Bill #</th>
+                <th>Doctor</th>
+                <th>Period</th>
+                <th className="num-col">Patients</th>
+                <th className="num-col">Net Bill</th>
+                <th className="num-col">Paid</th>
+                <th className="num-col">Balance</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {generatedDocBills.length === 0 ? (
+                <tr><td colSpan={9} style={{ color: 'var(--muted)' }}>No doctor bills saved yet. Use "Generate / Print Doctor Bill" and click "Save Bill" or "Save &amp; Send".</td></tr>
+              ) : (
+                generatedDocBills.map((gb) => (
+                  <tr key={gb.id}>
+                    <td><strong>{gb.bill_number}</strong></td>
+                    <td>{gb.target_name}</td>
+                    <td style={{ fontSize: 12 }}>{gb.date_from} → {gb.date_to}</td>
+                    <td className="num-col">
+                      <button type="button" className="small" onClick={() => setBillPatientsModal(gb)}>
+                        {gb.patient_count} Patients
+                      </button>
+                    </td>
+                    <td className="num-col">{formatMoney(gb.net_amount)}</td>
+                    <td className="num-col">{formatMoney(gb.paid_amount)}</td>
+                    <td className="num-col"><strong>{formatMoney(gb.balance_due)}</strong></td>
+                    <td>
+                      <span className={`tag ${gb.status === 'Paid' ? 'green' : gb.status === 'Sent' ? 'blue' : gb.status === 'Partial' ? 'amber' : 'grey'}`}>
+                        {gb.status}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="row" style={{ gap: 6 }}>
+                        {gb.status === 'Generated' && (
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={async () => {
+                              await apiFetch(`/generated-bills/${gb.id}/send`, { method: 'POST' });
+                              loadGeneratedBills();
+                              showToast(`Sent ${gb.bill_number} to ${gb.target_name}`);
+                            }}
+                          >
+                            Send
+                          </button>
+                        )}
+                        {gb.balance_due > 0 && (
+                          <button
+                            type="button"
+                            className="small primary"
+                            onClick={() => setPayGenBillModal({ id: gb.id, bill_number: gb.bill_number, target_name: gb.target_name, balance_due: gb.balance_due, amount: String(gb.balance_due), method: 'Cash' })}
+                          >
+                            Record Pay
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
         {payDocModal && (
           <div className="modal-backdrop">
             <div className="modal-card" style={{ maxWidth: 420 }}>
@@ -2462,32 +2701,163 @@ export const AccountingModule: React.FC = () => {
           </div>
         </div>
       )}
+      {billPatientsModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 820 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <div>
+                <h2 style={{ margin: 0 }}>{billPatientsModal.bill_number} — {billPatientsModal.target_name}</h2>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  Period: {billPatientsModal.date_from} to {billPatientsModal.date_to} · {billPatientsModal.patient_count} Patients Registered
+                </div>
+              </div>
+              <button type="button" className="small" onClick={() => setBillPatientsModal(null)}>Close</button>
+            </div>
+            <div style={{ maxHeight: 400, overflow: 'auto' }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Lab #</th>
+                    <th>MR #</th>
+                    <th>Patient</th>
+                    <th>Tests</th>
+                    <th className="num-col">Gross</th>
+                    <th className="num-col">Discount</th>
+                    <th className="num-col">Net / Share</th>
+                    <th className="num-col">Paid</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(billPatientsModal.items || []).map((r: any, idx: number) => (
+                    <tr key={idx}>
+                      <td>{r.lab_number}</td>
+                      <td>{r.mr_number}</td>
+                      <td><strong>{r.patient_name}</strong></td>
+                      <td style={{ fontSize: 12 }}>{r.tests}</td>
+                      <td className="num-col">{formatMoney(r.gross)}</td>
+                      <td className="num-col">{formatMoney(r.discount)}</td>
+                      <td className="num-col"><strong>{formatMoney(r.net ?? r.doctor_share ?? 0)}</strong></td>
+                      <td className="num-col">{formatMoney(r.paid ?? 0)}</td>
+                    </tr>
+                  ))}
+                  {(billPatientsModal.items || []).length === 0 && (
+                    <tr><td colSpan={8} style={{ textAlign: 'center', color: 'var(--muted)', padding: 16 }}>No patient rows stored in this bill.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+      {payGenBillModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 420 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Record Payment — {payGenBillModal.bill_number}</h2>
+              <button type="button" className="small" onClick={() => setPayGenBillModal(null)}>Close</button>
+            </div>
+            <p style={{ margin: '0 0 10px', fontSize: 13 }}>
+              <strong>{payGenBillModal.target_name}</strong> · Balance Due: <strong>{formatMoney(payGenBillModal.balance_due)}</strong>
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await apiFetch(`/generated-bills/${payGenBillModal.id}/pay`, {
+                  method: 'POST',
+                  body: JSON.stringify({ amount: Number(payGenBillModal.amount), method: payGenBillModal.method }),
+                });
+                setPayGenBillModal(null);
+                loadGeneratedBills();
+                loadDocPayments();
+                showToast('Bill payment recorded');
+              }}
+              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            >
+              <label style={{ fontSize: 12 }}>
+                Amount (Rs)
+                <input type="number" min="1" step="0.01" value={payGenBillModal.amount} onChange={(e) => setPayGenBillModal({ ...payGenBillModal, amount: e.target.value })} style={{ width: '100%' }} />
+              </label>
+              <label style={{ fontSize: 12 }}>
+                Method
+                <select value={payGenBillModal.method} onChange={(e) => setPayGenBillModal({ ...payGenBillModal, method: e.target.value })} style={{ width: '100%' }}>
+                  <option>Cash</option>
+                  <option>Bank Transfer</option>
+                  <option>Cheque</option>
+                  <option>Online</option>
+                </select>
+              </label>
+              <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" onClick={() => setPayGenBillModal(null)}>Cancel</button>
+                <button type="submit" className="primary">Save Payment</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
       {printInvModal && (
         <div className="modal-backdrop">
-          <div className="modal-card" style={{ maxWidth: 540 }}>
+          <div className="modal-card" style={{ maxWidth: 620 }}>
             <div className="between" style={{ marginBottom: 12 }}>
               <h2 style={{ margin: 0 }}>Patient Invoice — {printInvModal.invoice_number}</h2>
               <button type="button" className="small" onClick={() => setPrintInvModal(null)}>Close</button>
             </div>
-            <div id="printable-single-invoice" className="print-target" style={{ padding: 18, border: '1px solid var(--border)', borderRadius: 8, background: '#fff', color: '#111' }}>
-              <div className="between" style={{ borderBottom: '2px solid #111', paddingBottom: 8, marginBottom: 10 }}>
+            <div id="printable-single-invoice" className="print-target" style={{ padding: 20, border: '1px solid #cbd5e1', borderRadius: 8, background: '#fff', color: '#111' }}>
+              <div className="between" style={{ borderBottom: '2px solid #0f172a', paddingBottom: 10, marginBottom: 12 }}>
                 <div>
-                  <strong style={{ fontSize: 16 }}>LAB SOFTWARE DIAGNOSTICS</strong>
-                  <div style={{ fontSize: 11.5 }}>{printInvModal.location_name || 'Main Lab'}</div>
+                  <strong style={{ fontSize: 17 }}>LAB SOFTWARE DIAGNOSTICS</strong>
+                  <div style={{ fontSize: 12, color: '#334155' }}>
+                    CC: <strong>{printInvModal.location_name || 'Main Lab'}</strong> {printInvModal.location_code ? `(${printInvModal.location_code})` : ''} · CC Status: <strong>{printInvModal.location_type || 'Main Lab'}</strong>
+                  </div>
                 </div>
-                <span className={`tag ${printInvModal.status === 'Refunded' ? 'crit' : printInvModal.balance <= 0 ? 'green' : 'warn'}`}>
-                  {printInvModal.status === 'Refunded' ? 'Refunded' : printInvModal.balance <= 0 ? 'Received' : 'Pending'}
-                </span>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontWeight: 700, fontSize: 13, color: printInvModal.status === 'Refunded' ? '#DC2626' : printInvModal.balance <= 0 ? '#15803D' : '#D97706' }}>
+                    {printInvModal.status === 'Refunded' ? 'REFUNDED' : printInvModal.payment_status ? printInvModal.payment_status.toUpperCase() : (printInvModal.balance <= 0 ? 'PAID' : 'DUE')}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#475569' }}>{formatDateTime(printInvModal.issued_at)}</div>
+                </div>
               </div>
-              <div style={{ fontSize: 12.5, lineHeight: 1.7 }}>
-                <div><strong>Invoice No:</strong> {printInvModal.invoice_number} · <strong>Date:</strong> {formatDateTime(printInvModal.issued_at)}</div>
-                <div><strong>Patient:</strong> {printInvModal.patient_name} ({printInvModal.mr_number}) · <strong>Lab No:</strong> {printInvModal.lab_number}</div>
-                <div><strong>Tests:</strong> {(printInvModal.tests || []).join(', ') || '—'}</div>
+              <div className="grid2" style={{ gap: 8, fontSize: 12.5, lineHeight: 1.65, marginBottom: 12 }}>
+                <div>
+                  <div><strong>Invoice No:</strong> {printInvModal.invoice_number}</div>
+                  <div><strong>Patient:</strong> {printInvModal.patient_name} ({printInvModal.patient_age || '—'}y / {printInvModal.patient_gender || '—'})</div>
+                  <div><strong>Mobile:</strong> {printInvModal.patient_mobile || '—'}</div>
+                </div>
+                <div>
+                  <div><strong>MR No:</strong> {printInvModal.mr_number} · <strong>Lab No:</strong> {printInvModal.lab_number}</div>
+                  <div><strong>Doctor:</strong> {printInvModal.doctor_name || 'Self / Walk-in'}</div>
+                  <div><strong>Category:</strong> {printInvModal.patient_type || 'Walk-in'}{printInvModal.panel_name ? ` · Panel: ${printInvModal.panel_name}` : ''}</div>
+                </div>
               </div>
-              <div style={{ borderTop: '1px solid #ddd', marginTop: 10, paddingTop: 10, fontSize: 13 }}>
-                <div className="between"><span>Total</span><strong>{formatMoney(printInvModal.total)}</strong></div>
-                <div className="between"><span>Paid / Received</span><strong>{formatMoney(printInvModal.paid)}</strong></div>
-                <div className="between"><span>Balance Due</span><strong>{formatMoney(printInvModal.balance)}</strong></div>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, marginBottom: 12 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid #94a3b8', background: '#f8fafc' }}>
+                    <th style={{ textAlign: 'left', padding: '6px 8px' }}>Test Code &amp; Name</th>
+                    <th style={{ textAlign: 'right', padding: '6px 8px' }}>Rate (Rs)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(printInvModal.test_items && printInvModal.test_items.length > 0) ? (
+                    printInvModal.test_items.map((ti: any, idx: number) => (
+                      <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                        <td style={{ padding: '6px 8px' }}><strong>{ti.code}</strong> — {ti.name}</td>
+                        <td style={{ padding: '6px 8px', textAlign: 'right' }}>{formatMoney(ti.rate)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr><td colSpan={2} style={{ padding: '6px 8px' }}>{printInvModal.tests || '—'}</td></tr>
+                  )}
+                </tbody>
+              </table>
+              <div style={{ borderTop: '1px solid #cbd5e1', paddingTop: 10, fontSize: 13, lineHeight: 1.7 }}>
+                <div className="between"><span>Gross Subtotal</span><span>{formatMoney(printInvModal.subtotal ?? printInvModal.total)}</span></div>
+                <div className="between"><span>Sample Discount</span><span>- {formatMoney(printInvModal.discount_amount ?? 0)}</span></div>
+                <div className="between" style={{ fontWeight: 700, fontSize: 14, borderTop: '1px solid #e2e8f0', paddingTop: 4, marginTop: 4 }}>
+                  <span>Net Payable</span><span>{formatMoney(printInvModal.total)}</span>
+                </div>
+                <div className="between"><span>Paid ({printInvModal.payment_method || 'Cash'})</span><strong>{formatMoney(printInvModal.paid)}</strong></div>
+                <div className="between" style={{ color: printInvModal.balance > 0 ? '#DC2626' : '#15803D' }}>
+                  <span>Balance Due</span><strong>{formatMoney(printInvModal.balance)}</strong>
+                </div>
               </div>
             </div>
             <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>

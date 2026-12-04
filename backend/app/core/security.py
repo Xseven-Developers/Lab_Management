@@ -58,6 +58,13 @@ def get_current_user(
         lab = db.query(Laboratory).filter(Laboratory.id == user.lab_id).first()
         if lab and lab.status != "active":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Laboratory subscription is suspended")
+    now = datetime.utcnow()
+    if not user.last_login_at or (now - user.last_login_at).total_seconds() > 60:
+        user.last_login_at = now
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
     return user
 
 
