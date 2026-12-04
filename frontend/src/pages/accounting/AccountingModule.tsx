@@ -349,7 +349,8 @@ export const AccountingModule: React.FC = () => {
                       <tr style={{ background: '#f1f5f9', textAlign: 'left' }}>
                         <th style={{ padding: 5 }}>Lab #</th>
                         <th style={{ padding: 5 }}>MR #</th>
-                        <th style={{ padding: 5 }}>Patient</th>
+                        <th style={{ padding: 5 }}>Patient Details</th>
+                        {!isDoc && <th style={{ padding: 5 }}>Doctor / Type</th>}
                         <th style={{ padding: 5 }}>Tests</th>
                         <th style={{ padding: 5 }}>Gross</th>
                         <th style={{ padding: 5 }}>Disc</th>
@@ -362,7 +363,20 @@ export const AccountingModule: React.FC = () => {
                         <tr key={i} style={{ borderBottom: '1px solid #e2e8f0' }}>
                           <td style={{ padding: 5 }}>{r.lab_number}</td>
                           <td style={{ padding: 5 }}>{r.mr_number}</td>
-                          <td style={{ padding: 5 }}>{r.patient_name}</td>
+                          <td style={{ padding: 5 }}>
+                            <strong>{r.patient_name}</strong>
+                            {(r.patient_age_gender || r.patient_mobile) && (
+                              <div style={{ fontSize: 10.5, color: '#475569' }}>
+                                {r.patient_age_gender}{r.patient_mobile ? ` · ${r.patient_mobile}` : ''}
+                              </div>
+                            )}
+                          </td>
+                          {!isDoc && (
+                            <td style={{ padding: 5, fontSize: 11 }}>
+                              <div>{r.doctor_name || 'Self'}</div>
+                              <div style={{ color: '#475569', fontSize: 10.5 }}>{r.patient_type || 'Self'}</div>
+                            </td>
+                          )}
                           <td style={{ padding: 5 }}>{r.tests}</td>
                           <td style={{ padding: 5 }}>{formatMoney(r.gross)}</td>
                           <td style={{ padding: 5 }}>{formatMoney(r.discount)}</td>

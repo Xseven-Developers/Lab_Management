@@ -40,8 +40,20 @@ def list_locations(user: User = Depends(get_current_user), db: Session = Depends
     cc_settings = {
         s.setting_key: s.setting_value
         for s in db.query(LabSetting)
-        .filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key.like("cc_allow_change_%"))
+        .filter(
+            LabSetting.lab_id == user.lab_id,
+            (LabSetting.setting_key.like("cc_allow_change_%")) | (LabSetting.setting_key.like("cc_controls_%")),
+        )
         .all()
+    }
+    default_cc_controls = {
+        "can_receive_payments": True,
+        "can_give_discount": True,
+        "can_refund": False,
+        "can_edit_patient": True,
+        "can_view_reports": True,
+        "can_print_reports": True,
+        "max_discount_pct": 100,
     }
     out = []
     for l in locs:
@@ -49,6 +61,12 @@ def list_locations(user: User = Depends(get_current_user), db: Session = Depends
             float(inv.balance)
             for inv in db.query(Invoice).filter(Invoice.lab_id == user.lab_id, Invoice.location_id == l.id).all()
         )
+        ctrls = dict(default_cc_controls)
+        if cc_settings.get(f"cc_controls_{l.id}"):
+            try:
+                ctrls.update(json.loads(cc_settings[f"cc_controls_{l.id}"]))
+            except Exception:
+                pass
         out.append({
             "id": l.id,
             "name": l.name,
@@ -60,6 +78,7 @@ def list_locations(user: User = Depends(get_current_user), db: Session = Depends
             "security_amount": float(l.security_amount) if l.security_amount is not None else None,
             "outstanding": outstanding,
             "allow_cc_change": cc_settings.get(f"cc_allow_change_{l.id}") == "1",
+            "controls": ctrls,
         })
     return out
 
@@ -69,6 +88,7 @@ class LocationSecurityUpdate(BaseModel):
     is_active: Optional[bool] = None
     payment_type: Optional[str] = None
     allow_cc_change: Optional[bool] = None
+    controls: Optional[dict] = None
 
 
 @router.patch("/locations/{location_id}")
@@ -96,9 +116,17 @@ def update_location_security(
             db.add(LabSetting(lab_id=user.lab_id, setting_key=skey, setting_value=sval))
         else:
             row.setting_value = sval
+    if payload.controls is not None:
+        ckey = f"cc_controls_{loc.id}"
+        crow = db.query(LabSetting).filter(LabSetting.lab_id == user.lab_id, LabSetting.setting_key == ckey).first()
+        cval = json.dumps(payload.controls)
+        if not crow:
+            db.add(LabSetting(lab_id=user.lab_id, setting_key=ckey, setting_value=cval))
+        else:
+            crow.setting_value = cval
     write_audit(db, user, "UPDATE_LOCATION_SECURITY", "location", loc.code, new_value=f"payment_type={loc.payment_type}, security={loc.security_amount}, active={loc.is_active}, allow_cc_change={payload.allow_cc_change}")
     db.commit()
-    return {"id": loc.id, "security_amount": float(loc.security_amount) if loc.security_amount is not None else None, "is_active": loc.is_active, "allow_cc_change": payload.allow_cc_change}
+    return {"id": loc.id, "security_amount": float(loc.security_amount) if loc.security_amount is not None else None, "is_active": loc.is_active, "allow_cc_change": payload.allow_cc_change, "controls": payload.controls}
 
 
 class LocationCreate(BaseModel):

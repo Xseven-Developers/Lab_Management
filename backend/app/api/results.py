@@ -961,7 +961,11 @@ def public_report_status(q: str = Query(..., min_length=2), db: Session = Depend
         if pat_match:
             reg = db.query(Registration).filter(Registration.patient_id == pat_match.id).order_by(Registration.registered_at.desc()).first()
     if not reg:
-        raise HTTPException(status_code=404, detail="No patient report found for this Lab No / Report No / MR No")
+        pat_mob = db.query(Patient).filter(Patient.mobile.ilike(f"%{query}%"), Patient.deleted_at.is_(None)).first()
+        if pat_mob:
+            reg = db.query(Registration).filter(Registration.patient_id == pat_mob.id).order_by(Registration.registered_at.desc()).first()
+    if not reg:
+        raise HTTPException(status_code=404, detail="No patient report found for this Lab No / Report No / MR No / Mobile")
 
     pat = reg.patient
     rpt = db.query(Report).filter(Report.registration_id == reg.id).first()
@@ -990,10 +994,32 @@ def public_report_status(q: str = Query(..., min_length=2), db: Session = Depend
         overall_status = "Sample Pending"
 
     balance = float(inv.balance) if inv else 0.0
-    total_amt = float(inv.net_amount) if inv else 0.0
-    paid_amt = float(inv.paid_amount) if inv else 0.0
+    total_amt = float(inv.total) if inv else 0.0
+    paid_amt = float(inv.paid) if inv else 0.0
     payment_pending = balance > 0
     can_download = (overall_status == "Ready") and (not payment_pending) and (rpt is not None)
+
+    report_results = []
+    if can_download:
+        from app.db.models import ResultValue
+        for rt in reg.tests:
+            if not rt.test:
+                continue
+            vals = db.query(ResultValue).filter(ResultValue.registration_test_id == rt.id).all()
+            report_results.append({
+                "test_name": rt.test.name,
+                "test_code": rt.test.code,
+                "items": [
+                    {
+                        "parameter": rv.parameter.name if rv.parameter else "Result",
+                        "value": rv.value_text,
+                        "unit": rv.parameter.unit if rv.parameter else "",
+                        "ref_range": f"{rv.parameter.normal_low or ''} - {rv.parameter.normal_high or ''}".strip(" -") if rv.parameter else "",
+                        "flag": rv.flag,
+                    }
+                    for rv in vals
+                ],
+            })
 
     return {
         "patient_name": pat.name if pat else "",
@@ -1010,6 +1036,7 @@ def public_report_status(q: str = Query(..., min_length=2), db: Session = Depend
         "balance": balance,
         "payment_pending": payment_pending,
         "can_download": can_download,
+        "report_results": report_results,
         "tests": [
             {"test_code": rt.test.code if rt.test else "", "test_name": rt.test.name if rt.test else "", "status": rt.status}
             for rt in reg.tests

@@ -62,6 +62,7 @@ export const AdminModule: React.FC = () => {
   const [lockedUserCC, setLockedUserCC] = useState<{ id: number; name: string } | null>(null);
   const [newRuleModal, setNewRuleModal] = useState<{ label: string } | null>(null);
   const [securityModal, setSecurityModal] = useState<{ id: number; name: string; amount: string } | null>(null);
+  const [ccControlsModal, setCcControlsModal] = useState<{ id: number; name: string; controls: any } | null>(null);
   const [resetPassModal, setResetPassModal] = useState<{ id: number; username: string; password: string } | null>(null);
   const [auditRole, setAuditRole] = useState('');
   const [auditUser, setAuditUser] = useState('');
@@ -3636,6 +3637,30 @@ export const AdminModule: React.FC = () => {
                   >
                     + Create CC Login
                   </button>
+                  {user?.role_code === 'super' && !user?.location_id && (
+                    <button
+                      type="button"
+                      className="small"
+                      onClick={() =>
+                        setCcControlsModal({
+                          id: l.id,
+                          name: l.name,
+                          controls: {
+                            can_receive_payments: true,
+                            can_give_discount: true,
+                            can_refund: false,
+                            can_edit_patient: true,
+                            can_view_reports: true,
+                            can_print_reports: true,
+                            max_discount_pct: 100,
+                            ...(l.controls || {}),
+                          },
+                        })
+                      }
+                    >
+                      CC Controls
+                    </button>
+                  )}
                   {!l.is_main && (
                     <button
                       type="button"
@@ -3949,6 +3974,78 @@ export const AdminModule: React.FC = () => {
                 <button type="submit" className="primary">Save Security</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {ccControlsModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: 480 }}>
+            <div className="between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>CC Controls — {ccControlsModal.name}</h2>
+              <button type="button" className="small" onClick={() => setCcControlsModal(null)}>Close</button>
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 12 }}>
+              Control payment permissions, discounts, refunds, patient record edits, and report access for this Collection Center.
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {[
+                { key: 'can_receive_payments', label: 'Allow Receiving Patient Payments at this CC' },
+                { key: 'can_give_discount', label: 'Allow Giving Discounts at Registration' },
+                { key: 'can_refund', label: 'Allow Refunds & Payment Deletions' },
+                { key: 'can_edit_patient', label: 'Allow Editing Own CC Patient Records' },
+                { key: 'can_view_reports', label: 'Allow Viewing Own CC Reports' },
+                { key: 'can_print_reports', label: 'Allow Printing Own CC Reports' },
+              ].map((item) => (
+                <label key={item.key} className="row" style={{ gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ccControlsModal.controls?.[item.key])}
+                    onChange={(e) =>
+                      setCcControlsModal({
+                        ...ccControlsModal,
+                        controls: { ...ccControlsModal.controls, [item.key]: e.target.checked },
+                      })
+                    }
+                  />
+                  <span>{item.label}</span>
+                </label>
+              ))}
+              <label style={{ fontSize: 12.5, marginTop: 4 }}>
+                Max Discount % Allowed for this CC
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={ccControlsModal.controls?.max_discount_pct ?? 100}
+                  onChange={(e) =>
+                    setCcControlsModal({
+                      ...ccControlsModal,
+                      controls: { ...ccControlsModal.controls, max_discount_pct: Math.min(100, Math.max(0, Number(e.target.value) || 0)) },
+                    })
+                  }
+                  style={{ width: '100%', marginTop: 4 }}
+                />
+              </label>
+            </div>
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+              <button type="button" onClick={() => setCcControlsModal(null)}>Cancel</button>
+              <button
+                type="button"
+                className="primary"
+                onClick={async () => {
+                  await apiFetch(`/admin/locations/${ccControlsModal.id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ controls: ccControlsModal.controls }),
+                  });
+                  showToast(`Saved payment & record controls for ${ccControlsModal.name}`);
+                  setCcControlsModal(null);
+                  loadCentersAndUsers();
+                }}
+              >
+                Save CC Controls
+              </button>
+            </div>
           </div>
         </div>
       )}
