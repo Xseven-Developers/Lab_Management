@@ -478,11 +478,8 @@ export const AppShell: React.FC<Props> = ({ children }) => {
                         <button
                           key={s.key}
                           type="button"
+                          className={subActive ? 'sub-active' : undefined}
                           onClick={() => navigate(targetMenu, subVal)}
-                          style={{
-                            fontWeight: subActive ? 600 : 400,
-                            color: subActive ? 'var(--accent)' : 'var(--text)',
-                          }}
                         >
                           {s.label}
                         </button>
