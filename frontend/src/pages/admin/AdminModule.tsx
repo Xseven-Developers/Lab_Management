@@ -147,6 +147,13 @@ export const AdminModule: React.FC = () => {
     if (activeSub === 'workspace') {
       apiFetch<any[]>('/admin/phc-compliance').then(setPhcItems).catch(() => {});
     }
+    if (activeSub === 'print') {
+      apiFetch<any>('/admin/roles').then(setRolesData).catch(() => {});
+      try {
+        const saved = localStorage.getItem(`lab_printers_${printerRole}`) || localStorage.getItem('lab_printers_All Roles');
+        if (saved) setPrinterMap((prev) => ({ ...prev, ...JSON.parse(saved) }));
+      } catch {}
+    }
     if (activeSub === 'test-settings') {
       apiFetch<any>('/admin/test-settings').then(setTestSettings).catch(() => {});
     }
@@ -2972,20 +2979,55 @@ export const AdminModule: React.FC = () => {
   }
 
   if (activeSub === 'print') {
+    const defaultPrinters = {
+      report_a4: 'HP LaserJet Pro (A4)',
+      report_half: 'Canon LBP (A4 Half)',
+      invoice_receipt: 'Epson TM-T88 (Thermal 80mm)',
+      specimen_label: 'Zebra ZD220 (Barcode Label)',
+    };
+    const loadPrintersForRole = (roleName: string) => {
+      try {
+        const saved = localStorage.getItem(`lab_printers_${roleName}`);
+        if (saved) return { ...defaultPrinters, ...JSON.parse(saved) };
+        const fallback = localStorage.getItem('lab_printers_All Roles');
+        if (fallback) return { ...defaultPrinters, ...JSON.parse(fallback) };
+      } catch {}
+      return defaultPrinters;
+    };
+    const roleOptions: string[] = ['All Roles', ...Array.from(new Set<string>((rolesData.roles || []).map((r: any) => String(r.name))))];
     return (
       <div>
-        <h1>Print & Printer Settings (Role / Document Wise)</h1>
-        <div className="sub">Assign printers per Role, Invoice, Report, and Specimen Label</div>
+        <h1>Print &amp; Printer Settings (Role / Document Wise)</h1>
+        <div className="sub">Assign consistent printer names across All Roles or customize per Role, Invoice, Report, and Specimen Label</div>
         <div className="panel">
-          <div className="row" style={{ marginBottom: 14 }}>
-            <label style={{ fontSize: 12.5, fontWeight: 600 }}>Role Profile:</label>
-            <select value={printerRole} onChange={(e) => setPrinterRole(e.target.value)}>
-              <option>All Roles</option>
-              <option>Receptionist</option>
-              <option>Cashier</option>
-              <option>Technician</option>
-              <option>Pathologist</option>
-            </select>
+          <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+            <div className="row" style={{ gap: 8 }}>
+              <label style={{ fontSize: 12.5, fontWeight: 600 }}>Role Profile:</label>
+              <select
+                value={printerRole}
+                onChange={(e) => {
+                  const nextRole = e.target.value;
+                  setPrinterRole(nextRole);
+                  setPrinterMap(loadPrintersForRole(nextRole));
+                }}
+              >
+                {roleOptions.map((rn) => (
+                  <option key={rn} value={rn}>{rn}</option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              className="small"
+              onClick={() => {
+                const allCfg = loadPrintersForRole('All Roles');
+                setPrinterMap(allCfg);
+                localStorage.setItem(`lab_printers_${printerRole}`, JSON.stringify(allCfg));
+                showToast(`Synced printer names from All Roles to ${printerRole}`);
+              }}
+            >
+              Use Same Printers as All Roles
+            </button>
           </div>
           <div className="grid2">
             <div>
@@ -3019,7 +3061,7 @@ export const AdminModule: React.FC = () => {
               </select>
             </div>
           </div>
-          <div style={{ marginTop: 14 }}>
+          <div className="row" style={{ marginTop: 14, gap: 8 }}>
             <button
               type="button"
               className="primary"
@@ -3029,6 +3071,18 @@ export const AdminModule: React.FC = () => {
               }}
             >
               Save Printer Settings
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                localStorage.setItem('lab_printers_All Roles', JSON.stringify(printerMap));
+                (rolesData.roles || []).forEach((r: any) => {
+                  localStorage.setItem(`lab_printers_${r.name}`, JSON.stringify(printerMap));
+                });
+                showToast('Same printer names applied across All Roles');
+              }}
+            >
+              Apply Same Printers to All Roles
             </button>
           </div>
         </div>
@@ -3064,45 +3118,18 @@ export const AdminModule: React.FC = () => {
           </button>
         </div>
 
-        {/* 2 Unified Test Settings Navigation Cards */}
-        <div className="grid2" style={{ gap: 14, marginBottom: 16 }}>
-          <div
-            className="panel"
-            style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid var(--accent)' }}
-            onClick={() => navigate('msds', 'tests')}
-          >
-            <div className="between" style={{ marginBottom: 6 }}>
-              <strong style={{ fontSize: 15 }}>1. Test Catalog, Parameter Interpretations &amp; Notes</strong>
-              <span className="tag blue">Open →</span>
-            </div>
-            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-              Edit tests, parameter-wise interpretations, multiple selectable notes, test-end interpretations, TAT &amp; rates.
-            </div>
+        {/* Single Unified Test Catalog & Parameters Card (no Normal Values Matrix clutter) */}
+        <div
+          className="panel"
+          style={{ marginBottom: 16, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid var(--accent)' }}
+          onClick={() => navigate('msds', 'tests')}
+        >
+          <div className="between" style={{ marginBottom: 6 }}>
+            <strong style={{ fontSize: 15 }}>Test Catalog, Parameters, Reference Ranges &amp; Interpretations</strong>
+            <span className="tag blue">Open Catalog →</span>
           </div>
-          <div
-            className="panel"
-            style={{ marginBottom: 0, cursor: 'pointer', border: '1px solid var(--border2)', borderTop: '4px solid var(--accent)' }}
-            onClick={() => navigate('msds', 'parameters')}
-          >
-            <div className="between" style={{ marginBottom: 6 }}>
-              <strong style={{ fontSize: 15 }}>2. Parameters &amp; Normal Values Matrix</strong>
-              <span className="tag blue">Open →</span>
-            </div>
-            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-              Configure parameters, formulas, units, age/sex reference ranges &amp; critical H/L limits.
-            </div>
-            <div style={{ marginTop: 8 }}>
-              <button
-                type="button"
-                className="small"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  navigate('msds', 'normal-values');
-                }}
-              >
-                Open Normal Values Matrix
-              </button>
-            </div>
+          <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+            Manage all lab tests, departments, parameters, Male/Female/Child/Infant ranges, parameter-wise interpretations, multiple selectable notes, TAT &amp; rates in one place.
           </div>
         </div>
 

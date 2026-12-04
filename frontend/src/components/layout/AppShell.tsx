@@ -41,6 +41,10 @@ export const AppShell: React.FC<Props> = ({ children }) => {
   useEffect(() => {
     if (user?.role_code === 'super') {
       apiFetch<any[]>('/admin/locations').then(setLocations).catch(() => {});
+      const adminCat = user.menu_catalog?.find((m) => m.menu === 'admin');
+      if (adminCat && !adminCat.submenus.some((s) => s.key === 'test-settings')) {
+        useAppStore.getState().loadMe().catch(() => {});
+      }
     }
   }, [user?.id, user?.role_code]);
 
